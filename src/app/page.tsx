@@ -156,8 +156,7 @@ setPoolError("");
 
   const data: unknown = await response.json();
   const result = getArray(data)
-    .
-[19/09/1405 07:47 ق.ظ] Afshin Alinia: map(normalizePool)
+    .map(normalizePool)
     .filter((pool): pool is NewPool => pool !== null);
 
   setPools(result);
