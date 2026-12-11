@@ -22,11 +22,15 @@ return [];
 }
 
 function toNumber(value: unknown): number {
-if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+if (typeof value === "number") {
+return Number.isFinite(value) ? value : 0;
+}
+
 if (typeof value === "string") {
 const parsed = Number(value.replace(/,/g, ""));
 return Number.isFinite(parsed) ? parsed : 0;
 }
+
 return 0;
 }
 
@@ -89,12 +93,9 @@ id,
 name: String(obj.name ?? "Unknown pool"),
 address: String(obj.address ?? ""),
 network: String(obj.network ?? "unknown"),
-priceUsd:
-obj.priceUsd == null ? null : String(obj.priceUsd),
-volume24h:
-obj.volume24h == null ? null : String(obj.volume24h),
-createdAt:
-obj.createdAt == null ? null : String(obj.createdAt),
+priceUsd: obj.priceUsd == null ? null : String(obj.priceUsd),
+volume24h: obj.volume24h == null ? null : String(obj.volume24h),
+createdAt: obj.createdAt == null ? null : String(obj.createdAt),
 source: String(obj.source ?? "GeckoTerminal"),
 };
 }
@@ -124,6 +125,7 @@ setMarketError("");
   }
 
   const data: unknown = await response.json();
+
   const result = getArray(data)
     .map(normalizeCoin)
     .filter((coin): coin is MarketCoin => coin !== null);
@@ -155,8 +157,10 @@ setPoolError("");
   }
 
   const data: unknown = await response.json();
+
   const result = getArray(data)
-    .map(normalizePool)
+    .
+ map(normalizePool)
     .filter((pool): pool is NewPool => pool !== null);
 
   setPools(result);
@@ -210,12 +214,18 @@ return list;
 }, [coins, query, sortMode]);
 
 const gainers = useMemo(
-() => [...coins].sort((a, b) => b.change24h - a.change24h).slice(0, 5),
+() =>
+[...coins]
+.sort((a, b) => b.change24h - a.change24h)
+.slice(0, 5),
 [coins]
 );
 
 const losers = useMemo(
-() => [...coins].sort((a, b) => a.change24h - b.change24h).slice(0, 5),
+() =>
+[...coins]
+.sort((a, b) => a.change24h - b.change24h)
+.slice(0, 5),
 [coins]
 );
 
@@ -326,7 +336,8 @@ CryptoScope
       </div>
 
       <small style={{ color: "#9ca3af" }}>
-        آخرین به‌روزرسانی: {lastUpdated || "در انتظار دریافت اطلاعات"}
+        آخرین به‌روزرسانی:{" "}
+        {lastUpdated || "در انتظار دریافت اطلاعات"}
       </small>
     </section>
 
@@ -344,13 +355,16 @@ CryptoScope
         </h3>
 
         {gainers.length === 0 ? (
-          <p style={{ color: "#9ca3af" }}>اطلاعاتی موجود نیست.</p>
+          <p style={{ color: "#9ca3af" }}>
+            اطلاعاتی موجود نیست.
+          </p>
         ) : (
           gainers.map((coin) => (
             <div
-              key={coin.symbol}
+              key={coin.
+[20/09/1405 12:12 ق.ظ] Afshin Alinia: symbol}
               style={{
-[19/09/1405 07:47 ق.ظ] Afshin Alinia: display: "flex",
+                display: "flex",
                 justifyContent: "space-between",
                 padding: "8px 0",
                 borderBottom: "1px solid #263244",
@@ -358,7 +372,8 @@ CryptoScope
             >
               <span>{coin.symbol}</span>
               <strong style={{ color: changeColor(coin.change24h) }}>
-                +{coin.change24h.toFixed(2)}%
+                {coin.change24h > 0 ? "+" : ""}
+                {coin.change24h.toFixed(2)}%
               </strong>
             </div>
           ))
@@ -371,7 +386,9 @@ CryptoScope
         </h3>
 
         {losers.length === 0 ? (
-          <p style={{ color: "#9ca3af" }}>اطلاعاتی موجود نیست.</p>
+          <p style={{ color: "#9ca3af" }}>
+            اطلاعاتی موجود نیست.
+          </p>
         ) : (
           losers.map((coin) => (
             <div
@@ -487,14 +504,19 @@ CryptoScope
                     <th style={cellStyle}>کمترین قیمت</th>
                     <th style={cellStyle}>منبع</th>
                   </tr>
-                </thead>
+[20/09/1405 12:12 ق.ظ] Afshin Alinia: </thead>
 
                 <tbody>
                   {filteredCoins.map((coin) => (
-[19/09/1405 07:47 ق.ظ] Afshin Alinia: <tr key={coin.symbol}>
+                    <tr key={coin.symbol}>
                       <td style={cellStyle}>
                         <strong>{coin.symbol}</strong>
-                        <div style={{ color: "#9ca3af", marginTop: "4px" }}>
+                        <div
+                          style={{
+                            color: "#9ca3af",
+                            marginTop: "4px",
+                          }}
+                        >
                           {coin.name}
                         </div>
                       </td>
@@ -544,7 +566,9 @@ CryptoScope
 
       {activeTab === "pools" && (
         <>
-          <h2 style={{ marginTop: 0 }}>استخرهای تازه ایجادشده</h2>
+          <h2 style={{ marginTop: 0 }}>
+            استخرهای تازه ایجادشده
+          </h2>
 
           <p style={{ color: "#9ca3af", fontSize: "13px" }}>
             نمایش استخرهای جدید از شبکه‌های پشتیبانی‌شده.
@@ -599,15 +623,18 @@ CryptoScope
                         {pool.address ? (
                           <span title={pool.address}>
                             {pool.address.slice(0, 8)}...
-                            {pool.address.slice(-5)}
+                            {pool.
+[20/09/1405 12:12 ق.ظ] Afshin Alinia: address.slice(-5)}
                           </span>
-                        ) : "—"}
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td style={cellStyle}>{pool.source}</td>
                     </tr>
                   ))}
                 </tbody>
-[19/09/1405 07:47 ق.ظ] Afshin Alinia: </table>
+              </table>
             </div>
           )}
         </>
