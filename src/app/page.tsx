@@ -361,8 +361,7 @@ CryptoScope
         ) : (
           gainers.map((coin) => (
             <div
-              key={coin.
-[20/09/1405 12:12 ق.ظ] Afshin Alinia: symbol}
+              key={coin.symbol}
               style={{
                 display: "flex",
                 justifyContent: "space-between",
@@ -624,7 +623,7 @@ CryptoScope
                           <span title={pool.address}>
                             {pool.address.slice(0, 8)}...
                             {pool.
-[20/09/1405 12:12 ق.ظ] Afshin Alinia: address.slice(-5)}
+ address.slice(-5)}
                           </span>
                         ) : (
                           "—"
