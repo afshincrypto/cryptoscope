@@ -1,123 +1,248 @@
 
 import { NextResponse } from "next/server";
-import type { MarketCoin } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-async function getBinance(): Promise<MarketCoin[]> {
-  const response = await fetch(
-    "https://api.binance.com/api/v3/ticker/24hr",
-    { cache: "no-store" }
-  );
+type ExchangePair = {
+  id: string;
+  exchange: string;
+  marketType: "spot";
+  symbol: string;
+  price: number;
+  change24h: number;
+  quoteVolume: number;
+  high24h: number;
+  low24h: number;
+};
+
+const num = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+async function getJSON(url: string) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(20000),
+  });
 
   if (!response.ok) {
-    throw new Error(`Binance: ${response.status}`);
+    throw new Error(`API error: ${response.status}`);
   }
 
-  const raw = await response.json();
-
-  return raw
-    .filter((x: any) => x.symbol?.endsWith("USDT") && Number(x.lastPrice) > 0)
-    .map((x: any) => ({
-      symbol: x.symbol.replace(/USDT$/, ""),
-      name: x.symbol,
-      price: Number(x.lastPrice),
-      change24h: Number(x.priceChangePercent),
-      quoteVolume: Number(x.quoteVolume),
-      high24h: Number(x.highPrice),
-      low24h: Number(x.lowPrice),
-      source: "Binance Spot"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+  return response.json();
 }
 
-async function getCoinGecko(): Promise<MarketCoin[]> {
-  const response = await fetch(
-    "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=volume_desc&per_page=250&page=1&sparkline=false&price_change_percentage=24h",
-    { cache: "no-store" }
-  );
-
-  if (!response.ok) {
-    throw new Error(`CoinGecko: ${response.status}`);
-  }
-
-  const raw = await response.json();
-
-  return raw
-    .filter((x: any) => Number(x.current_price) > 0)
-    .map((x: any) => ({
-      symbol: String(x.symbol).toUpperCase(),
-      name: x.name,
-      price: Number(x.current_price),
-      change24h: Number(x.price_change_percentage_24h ?? 0),
-      quoteVolume: Number(x.total_volume ?? 0),
-      high24h: Number(x.high_24h ?? x.current_price),
-      low24h: Number(x.low_24h ?? x.current_price),
-      source: "CoinGecko"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+function makePair(
+  exchange: string,
+  symbol: string,
+  price: unknown,
+  change: unknown,
+  volume: unknown,
+  high: unknown,
+  low: unknown,
+  separator = "-"
+): ExchangePair {
+  return {
+    id: `${exchange.toLowerCase()}-${symbol}`,
+    exchange,
+    marketType: "spot",
+    symbol: symbol.replace(separator, "/"),
+    price: num(price),
+    change24h: num(change),
+    quoteVolume: num(volume),
+    high24h: num(high),
+    low24h: num(low),
+  };
 }
 
-async function getCoinCap(): Promise<MarketCoin[]> {
-  const response = await fetch(
-    "https://api.coincap.io/v2/assets?limit=200",
-    { cache: "no-store" }
+async function getBinance(): Promise<ExchangePair[]> {
+  const data = await getJSON(
+    "https://api.binance.com/api/v3/ticker/24hr"
   );
 
-  if (!response.ok) {
-    throw new Error(`CoinCap: ${response.status}`);
-  }
+  return data
+    .filter((x: any) => x.symbol?.endsWith("USDT"))
+    .map((x: any) =>
+      makePair(
+        "Binance",
+        x.symbol,
+        x.lastPrice,
+        x.priceChangePercent,
+        x.quoteVolume,
+        x.highPrice,
+        x.lowPrice,
+        ""
+      )
+    )
+    .filter((x: ExchangePair) => x.price > 0);
+}
 
-  const result = await response.json();
+async function getOKX(): Promise<ExchangePair[]> {
+  const result = await getJSON(
+    "https://www.okx.com/api/v5/market/tickers?instType=SPOT"
+  );
+
+  if (result.code !== "0") throw new Error("OKX API error");
 
   return (result.data ?? [])
-    .filter((x: any) => Number(x.priceUsd) > 0)
-    .map((x: any) => ({
-      symbol: String(x.symbol).toUpperCase(),
-      name: x.name,
-      price: Number(x.priceUsd),
-      change24h: Number(x.changePercent24Hr ?? 0),
-      quoteVolume: Number(x.volumeUsd24Hr ?? 0),
-      high24h: Number(x.priceUsd),
-      low24h: Number(x.priceUsd),
-      source: "CoinCap"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+    .filter((x: any) => x.instId?.endsWith("-USDT"))
+    .map((x: any) => {
+      const last = num(x.last);
+      const open = num(x.open24h);
+
+      return makePair(
+        "OKX",
+        x.instId,
+        last,
+        open > 0 ? ((last - open) / open) * 100 : 0,
+        x.volCcy24h,
+        x.high24h,
+        x.low24h
+      );
+    })
+    .filter((x: ExchangePair) => x.price > 0);
+}
+
+async function getBybit(): Promise<ExchangePair[]> {
+  const result = await getJSON(
+    "https://api.bybit.com/v5/market/tickers?category=spot"
+  );
+
+  if (result.retCode !== 0) throw new Error("Bybit API error");
+
+  return (result.result?.list ?? [])
+    .filter((x: any) => x.symbol?.endsWith("USDT"))
+    .map((x: any) =>
+      makePair(
+        "Bybit",
+        x.symbol,
+        x.lastPrice,
+        num(x.price24hPcnt) * 100,
+        x.turnover24h,
+        x.highPrice24h,
+        x.lowPrice24h,
+        ""
+      )
+    )
+    .filter((x: ExchangePair) => x.price > 0);
+}
+
+async function getKuCoin(): Promise<ExchangePair[]> {
+  const result = await getJSON(
+    "https://api.kucoin.com/api/v1/market/allTickers"
+  );
+
+  if (result.code !== "200000") {
+    throw new Error("KuCoin API error");
+  }
+
+  return (result.data?.ticker ?? [])
+    .filter((x: any) => x.symbol?.endsWith("-USDT"))
+    .map((x: any) =>
+      makePair(
+        "KuCoin",
+        x.symbol,
+        x.last,
+        num(x.changeRate) * 100,
+        x.volValue,
+        x.high,
+        x.low
+      )
+    )
+    .filter((x: ExchangePair) => x.price > 0);
+}
+
+async function getGate(): Promise<ExchangePair[]> {
+  const result = await getJSON(
+    "https://api.gateio.ws/api/v4/spot/tickers"
+  );
+
+  return (result ?? [])
+    .filter((x: any) => x.currency_pair?.endsWith("_USDT"))
+    .map((x: any) =>
+      makePair(
+        "Gate.io",
+        x.currency_pair,
+        x.last,
+        x.change_percentage,
+        x.quote_volume,
+        x.high_24h,
+        x.low_24h,
+        "_"
+      )
+    )
+    .filter((x: ExchangePair) => x.price > 0);
+}
+
+async function getBitget(): Promise<ExchangePair[]> {
+  const result = await getJSON(
+    "https://api.bitget.com/api/v3/market/tickers?category=SPOT"
+  );
+
+  if (result.code !== "00000") {
+    throw new Error("Bitget API error");
+  }
+
+  return (result.data ?? [])
+    .filter((x: any) => x.symbol?.endsWith("USDT"))
+    .map((x: any) =>
+      makePair(
+        "Bitget",
+        x.symbol,
+        x.lastPrice,
+        num(x.price24hPcnt) * 100,
+        x.turnover24h,
+        x.highPrice24h,
+        x.lowPrice24h,
+        ""
+      )
+    )
+    .filter((x: ExchangePair) => x.price > 0);
 }
 
 export async function GET() {
-  const sources = [
-    { name: "Binance Spot", run: getBinance },
-    { name: "CoinGecko", run: getCoinGecko },
-    { name: "CoinCap", run: getCoinCap }
+  const exchanges = [
+    { name: "Binance", fn: getBinance },
+    { name: "OKX", fn: getOKX },
+    { name: "Bybit", fn: getBybit },
+    { name: "KuCoin", fn: getKuCoin },
+    { name: "Gate.io", fn: getGate },
+    { name: "Bitget", fn: getBitget },
   ];
 
+  const results = await Promise.allSettled(
+    exchanges.map((exchange) => exchange.fn())
+  );
+
+  const data: ExchangePair[] = [];
   const errors: string[] = [];
+  const connected: string[] = [];
 
-  for (const source of sources) {
-    try {
-      const data = await source.run();
-
-      if (data.length > 0) {
-        return NextResponse.json({
-          data,
-          source: source.name,
-          updatedAt: new Date().toISOString()
-        });
-      }
-
-      errors.push(`${source.name}: empty data`);
-    } catch (error) {
-      errors.push(`${source.name}: ${String(error)}`);
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      data.push(...result.value);
+      connected.push(exchanges[index].name);
+    } else {
+      errors.push(exchanges[index].name);
     }
-  }
+  });
+
+  data.sort((a, b) => b.quoteVolume - a.quoteVolume);
 
   return NextResponse.json(
     {
-      error: "All market data sources are unavailable",
-      details: errors,
-      data: []
+      data,
+      connected,
+      errors,
+      total: data.length,
+      updatedAt: new Date().toISOString(),
     },
-    { status: 502 }
+    {
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    }
   );
 }
