@@ -76,7 +76,7 @@ change24h: toNumber(obj.change24h),
 quoteVolume: toNumber(obj.quoteVolume),
 high24h: toNumber(obj.high24h),
 low24h: toNumber(obj.low24h),
-source: String(obj.source ?? "API"),
+source: String(obj.exchange ?? obj.source ?? "API"),
 };
 }
 
@@ -116,7 +116,7 @@ async function loadMarket() {
 try {
 setMarketError("");
 
-  const response = await fetch("/api/market", {
+  const response = await fetch("/api/exchanges", {
     cache: "no-store",
   });
 
@@ -135,7 +135,9 @@ setMarketError("");
   }
 
   setCoins(result);
-  setLastUpdated(new Date().toLocaleTimeString("fa-IR"));
+  setLastUpdated( data && typeof data === "object" && "updatedAt" in data && typeof data.updatedAt === "string"
+    ? new Date(data.updatedAt).toLocaleString("fa-IR")
+    : new Date().toLocaleString("fa-IR"));
 } catch (error) {
   console.error("Market loading error:", error);
   setMarketError("دریافت اطلاعات بازار با مشکل مواجه شد.");
