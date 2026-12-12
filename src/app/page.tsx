@@ -1,658 +1,722 @@
- "use client";
 
-import { useEffect, useMemo, useState } from "react";
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import type { MarketCoin, NewPool } from "@/lib/types";
 
 type Tab = "market" | "pools";
 type SortMode = "change" | "losers" | "volume";
+type ExchangeFilter = "all" | "Binance" | "OKX";
 
-function getArray(data: unknown): unknown[] {
-if (Array.isArray(data)) return data;
-
-if (data && typeof data === "object") {
-const obj = data as Record<string, unknown>;
-
-for (const key of ["data", "coins", "results", "pools", "items"]) {
-  if (Array.isArray(obj[key])) return obj[key] as unknown[];
-}
+function getArray(value: any): any[] {
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.data)) return value.data;
+  if (Array.isArray(value?.coins)) return value.coins;
+  if (Array.isArray(value?.pools)) return value.pools;
+  return [];
 }
 
-return [];
-}
-
-function toNumber(value: unknown): number {
-if (typeof value === "number") {
-return Number.isFinite(value) ? value : 0;
-}
-
-if (typeof value === "string") {
-const parsed = Number(value.replace(/,/g, ""));
-return Number.isFinite(parsed) ? parsed : 0;
-}
-
-return 0;
+function toNumber(value: any): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
 }
 
 function formatPrice(value: number): string {
-if (!Number.isFinite(value)) return "—";
+  if (!Number.isFinite(value)) return "—";
 
-return new Intl.NumberFormat("en-US", {
-maximumFractionDigits: value < 1 ? 8 : 2,
-}).format(value);
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: value < 1 ? 8 : 4,
+  }).format(value);
 }
 
 function formatVolume(value: number): string {
-if (!Number.isFinite(value)) return "—";
+  if (!Number.isFinite(value)) return "—";
 
-return new Intl.NumberFormat("en-US", {
-notation: "compact",
-maximumFractionDigits: 2,
-}).format(value);
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 function formatDate(value: string | null): string {
-if (!value) return "—";
+  if (!value) return "—";
 
-const date = new Date(value);
-if (Number.isNaN(date.getTime())) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
 
-return date.toLocaleString("fa-IR");
+  return date.toLocaleString("fa-IR");
 }
 
-function normalizeCoin(item: unknown): MarketCoin | null {
-if (!item || typeof item !== "object") return null;
+function normalizeCoin(obj: any): MarketCoin {
+  const symbol = String(obj.symbol ?? obj.id ?? "UNKNOWN");
 
-const obj = item as Record<string, unknown>;
-const symbol = String(obj.symbol ?? "").trim();
-
-if (!symbol) return null;
-
-return {
-symbol,
-name: String(obj.name ?? symbol),
-price: toNumber(obj.price),
-change24h: toNumber(obj.change24h),
-quoteVolume: toNumber(obj.quoteVolume),
-high24h: toNumber(obj.high24h),
-low24h: toNumber(obj.low24h),
-source: String(obj.exchange ?? obj.source ?? "API"),
-};
+  return {
+    symbol,
+    name: String(obj.name ?? symbol),
+    price: toNumber(obj.price ?? obj.lastPrice),
+    change24h: toNumber(obj.change24h ?? obj.priceChangePercent),
+    quoteVolume: toNumber(obj.quoteVolume ?? obj.volume),
+    high24h: toNumber(obj.high24h ?? obj.highPrice),
+    low24h: toNumber(obj.low24h ?? obj.lowPrice),
+    source: String(obj.exchange ?? obj.source ?? "Unknown"),
+  };
 }
 
-function normalizePool(item: unknown): NewPool | null {
-if (!item || typeof item !== "object") return null;
-
-const obj = item as Record<string, unknown>;
-const id = String(obj.id ?? obj.address ?? "").trim();
-
-if (!id) return null;
-
-return {
-id,
-name: String(obj.name ?? "Unknown pool"),
-address: String(obj.address ?? ""),
-network: String(obj.network ?? "unknown"),
-priceUsd: obj.priceUsd == null ? null : String(obj.priceUsd),
-volume24h: obj.volume24h == null ? null : String(obj.volume24h),
-createdAt: obj.createdAt == null ? null : String(obj.createdAt),
-source: String(obj.source ?? "GeckoTerminal"),
-};
+function normalizePool(obj: any): NewPool {
+  return {
+    id: String(obj.id ?? ""),
+    name: String(obj.name ?? obj.symbol ?? "Unknown"),
+    address: String(obj.address ?? ""),
+    network: String(obj.network ?? "Unknown"),
+    priceUsd:
+      obj.priceUsd == null ? null : String(obj.priceUsd),
+    volume24h:
+      obj.volume24h == null ? null : String(obj.volume24h),
+    createdAt:
+      obj.createdAt == null ? null : String(obj.createdAt),
+    source: String(obj.source ?? "Unknown"),
+  };
 }
 
-export default function Home() {
-const [coins, setCoins] = useState<MarketCoin[]>([]);
-const [pools, setPools] = useState<NewPool[]>([]);
-const [activeTab, setActiveTab] = useState<Tab>("market");
-const [sortMode, setSortMode] = useState<SortMode>("change");
-const [query, setQuery] = useState("");
-const [loading, setLoading] = useState(true);
-const [poolLoading, setPoolLoading] = useState(true);
-const [marketError, setMarketError] = useState("");
-const [poolError, setPoolError] = useState("");
-const [lastUpdated, setLastUpdated] = useState("");
-
-async function loadMarket() {
-try {
-setMarketError("");
-
-  const response = await fetch("/api/exchanges", {
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(`Market API error: ${response.status}`);
-  }
-
-  const data: unknown = await response.json();
-
-  const result = getArray(data)
-    .map(normalizeCoin)
-    .filter((coin): coin is MarketCoin => coin !== null);
-
-  if (result.length === 0) {
-    throw new Error("No market data received");
-  }
-
-  setCoins(result);
-  setLastUpdated( data && typeof data === "object" && "updatedAt" in data && typeof data.updatedAt === "string"
-    ? new Date(data.updatedAt).toLocaleString("fa-IR")
-    : new Date().toLocaleString("fa-IR"));
-} catch (error) {
-  console.error("Market loading error:", error);
-  setMarketError("دریافت اطلاعات بازار با مشکل مواجه شد.");
-} finally {
-  setLoading(false);
-}
-}
-
-async function loadPools() {
-try {
-setPoolError("");
-
-  const response = await fetch("/api/new-pools", {
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(`Pools API error: ${response.status}`);
-  }
-
-  const data: unknown = await response.json();
-
-  const result = getArray(data)
-    .
- map(normalizePool)
-    .filter((pool): pool is NewPool => pool !== null);
-
-  setPools(result);
-} catch (error) {
-  console.error("New pools loading error:", error);
-  setPoolError("دریافت استخرهای تازه با مشکل مواجه شد.");
-} finally {
-  setPoolLoading(false);
-}
-}
-
-async function refreshAll() {
-await Promise.all([loadMarket(), loadPools()]);
-}
-
-useEffect(() => {
-refreshAll();
-
-const timer = window.setInterval(() => {
-  loadMarket();
-  loadPools();
-}, 30000);
-
-return () => window.clearInterval(timer);
-}, []);
-
-const filteredCoins = useMemo(() => {
-const search = query.trim().toLowerCase();
-
-let list = coins.filter(
-  (coin) =>
-    coin.symbol.toLowerCase().includes(search) ||
-    coin.name.toLowerCase().includes(search)
-);
-
-if (sortMode === "change") {
-  list = [...list].sort(
-    (a, b) => b.change24h - a.change24h
-  );
-} else if (sortMode === "losers") {
-  list = [...list].sort(
-    (a, b) => a.change24h - b.change24h
-  );
-} else {
-  list = [...list].sort(
-    (a, b) => b.quoteVolume - a.quoteVolume
-  );
-}
-
-return list;
-}, [coins, query, sortMode]);
-
-const gainers = useMemo(
-() =>
-[...coins]
-.sort((a, b) => b.change24h - a.change24h)
-.slice(0, 5),
-[coins]
-);
-
-const losers = useMemo(
-() =>
-[...coins]
-.sort((a, b) => a.change24h - b.change24h)
-.slice(0, 5),
-[coins]
-);
-
-const pageStyle: CSSProperties = {
-minHeight: "100vh",
-background: "#080d18",
-color: "#e5e7eb",
-padding: "24px",
-fontFamily: "Arial, sans-serif",
-direction: "rtl",
-};
-
-const panelStyle: CSSProperties = {
-background: "#111827",
-border: "1px solid #263244",
-borderRadius: "14px",
-padding: "18px",
-marginBottom: "20px",
+const cardStyle: CSSProperties = {
+  background: "#151d2e",
+  border: "1px solid #26334b",
+  borderRadius: 14,
+  padding: 18,
 };
 
 const buttonStyle = (active: boolean): CSSProperties => ({
-background: active ? "#2563eb" : "#1f2937",
-color: "#fff",
-border: "1px solid #374151",
-borderRadius: "9px",
-padding: "10px 16px",
-cursor: "pointer",
-fontSize: "14px",
+  border: active ? "1px solid #38bdf8" : "1px solid #334155",
+  background: active ? "#12334a" : "#182337",
+  color: active ? "#7dd3fc" : "#cbd5e1",
+  borderRadius: 9,
+  padding: "9px 15px",
+  cursor: "pointer",
+  fontSize: 13,
+  fontWeight: 600,
 });
 
-const inputStyle: CSSProperties = {
-width: "100%",
-maxWidth: "360px",
-background: "#0b1220",
-color: "#fff",
-border: "1px solid #374151",
-borderRadius: "9px",
-padding: "12px",
-fontSize: "14px",
-outline: "none",
-};
+export default function Home() {
+  const [coins, setCoins] = useState<MarketCoin[]>([]);
+  const [pools, setPools] = useState<NewPool[]>([]);
 
-const tableStyle: CSSProperties = {
-width: "100%",
-borderCollapse: "collapse",
-minWidth: "720px",
-fontSize: "13px",
-};
+  const [activeTab, setActiveTab] = useState<Tab>("market");
+  const [sortMode, setSortMode] = useState<SortMode>("volume");
+  const [exchangeFilter, setExchangeFilter] =
+    useState<ExchangeFilter>("all");
 
-const cellStyle: CSSProperties = {
-padding: "13px 10px",
-borderBottom: "1px solid #263244",
-textAlign: "right",
-whiteSpace: "nowrap",
-};
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [poolLoading, setPoolLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [poolError, setPoolError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState("");
 
-function changeColor(value: number): string {
-return value >= 0 ? "#22c55e" : "#ef4444";
-}
+  const loadMarket = useCallback(async () => {
+    try {
+      setError("");
 
-return (
-<main style={pageStyle}>
-<div style={{ maxWidth: "1400px", margin: "0 auto" }}>
-<header
-style={{
-display: "flex",
-justifyContent: "space-between",
-alignItems: "center",
-flexWrap: "wrap",
-gap: "15px",
-marginBottom: "25px",
-}}
->
-<div>
-<h1 style={{ fontSize: "30px", margin: "0 0 8px" }}>
-CryptoScope
-</h1>
-<p style={{ color: "#9ca3af", margin: 0 }}>
-پلتفرم رصد و تحلیل بازار ارزهای دیجیتال
-</p>
-</div>
+      const response = await fetch("/api/exchanges", {
+        cache: "no-store",
+      });
 
-      <button
-        style={buttonStyle(false)}
-        onClick={refreshAll}
-      >
-        ↻ به‌روزرسانی اطلاعات
-      </button>
-    </header>
+      if (!response.ok) {
+        throw new Error("دریافت اطلاعات بازار ناموفق بود");
+      }
 
-    <section
+      const data = await response.json();
+      const result = getArray(data).map(normalizeCoin);
+
+      if (result.length === 0) {
+        throw new Error("اطلاعاتی از صرافی‌ها دریافت نشد");
+      }
+
+      setCoins(result);
+      setLastUpdated(new Date().toLocaleTimeString("fa-IR"));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "خطا در اتصال به منابع اطلاعاتی"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadPools = useCallback(async () => {
+    try {
+      setPoolLoading(true);
+      setPoolError("");
+
+      const response = await fetch("/api/new-pools", {
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        throw new Error("دریافت استخرهای جدید ناموفق بود");
+      }
+
+      const data = await response.json();
+      const result = getArray(data).map(normalizePool);
+
+      setPools(result);
+    } catch (err) {
+      setPoolError(
+        err instanceof Error
+          ? err.message
+          : "خطا در دریافت استخرهای جدید"
+      );
+    } finally {
+      setPoolLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMarket();
+    loadPools();
+
+    const interval = setInterval(() => {
+      loadMarket();
+      loadPools();
+    }, 30000);
+
+    return () => clearInterval(interval);
+  }, [loadMarket, loadPools]);
+
+  const filteredCoins = useMemo(() => {
+    let result = [...coins];
+
+    if (exchangeFilter !== "all") {
+      result = result.filter(
+        (coin) => coin.source.toLowerCase() === exchangeFilter.toLowerCase()
+      );
+    }
+
+    if (search.trim()) {
+      const query = search.trim().toLowerCase();
+
+      result = result.filter(
+        (coin) =>
+          coin.symbol.toLowerCase().includes(query) ||
+          coin.name.toLowerCase().includes(query) ||
+          coin.source.toLowerCase().includes(query)
+      );
+    }
+
+    if (sortMode === "change") {
+      result.sort((a, b) => b.change24h - a.change24h);
+    } else if (sortMode === "losers") {
+      result.sort((a, b) => a.change24h - b.change24h);
+    } else {
+      result.sort((a, b) => b.quoteVolume - a.quoteVolume);
+    }
+
+    return result;
+  }, [coins, exchangeFilter, search, sortMode]);
+
+  const gainers = useMemo(
+    () => [...coins].sort((a, b) => b.change24h - a.change24h).slice(0, 5),
+    [coins]
+  );
+
+  const losers = useMemo(
+    () => [...coins].sort((a, b) => a.change24h - b.change24h).slice(0, 5),
+    [coins]
+  );
+
+  const binanceCount = coins.filter(
+    (coin) => coin.source.toLowerCase() === "binance"
+  ).length;
+
+  const okxCount = coins.filter(
+    (coin) => coin.source.toLowerCase() === "okx"
+  ).length;
+
+  return (
+    <main
+      dir="rtl"
       style={{
-        ...panelStyle,
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: "12px",
+        minHeight: "100vh",
+        background: "#0b1120",
+        color: "#e2e8f0",
+        padding: "24px 16px 50px",
+        fontFamily: "Tahoma, Arial, sans-serif",
       }}
     >
-      <div>
-        <strong style={{ color: "#22c55e" }}>
-          ● وضعیت سامانه
-        </strong>
-        <span style={{ color: "#9ca3af", marginRight: "12px" }}>
-          دریافت اطلاعات از منابع بازار
-        </span>
-      </div>
-
-      <small style={{ color: "#9ca3af" }}>
-        آخرین به‌روزرسانی:{" "}
-        {lastUpdated || "در انتظار دریافت اطلاعات"}
-      </small>
-    </section>
-
-    <section
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-        gap: "18px",
-        marginBottom: "20px",
-      }}
-    >
-      <div style={panelStyle}>
-        <h3 style={{ marginTop: 0, color: "#22c55e" }}>
-          بیشترین رشد
-        </h3>
-
-        {gainers.length === 0 ? (
-          <p style={{ color: "#9ca3af" }}>
-            اطلاعاتی موجود نیست.
-          </p>
-        ) : (
-          gainers.map((coin) => (
-            <div
-              key={coin.symbol}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                padding: "8px 0",
-                borderBottom: "1px solid #263244",
-              }}
-            >
-              <span>{coin.symbol}</span>
-              <strong style={{ color: changeColor(coin.change24h) }}>
-                {coin.change24h > 0 ? "+" : ""}
-                {coin.change24h.toFixed(2)}%
-              </strong>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div style={panelStyle}>
-        <h3 style={{ marginTop: 0, color: "#ef4444" }}>
-          بیشترین ریزش
-        </h3>
-
-        {losers.length === 0 ? (
-          <p style={{ color: "#9ca3af" }}>
-            اطلاعاتی موجود نیست.
-          </p>
-        ) : (
-          losers.map((coin) => (
-            <div
-              key={coin.symbol}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                padding: "8px 0",
-                borderBottom: "1px solid #263244",
-              }}
-            >
-              <span>{coin.symbol}</span>
-              <strong style={{ color: changeColor(coin.change24h) }}>
-                {coin.change24h.toFixed(2)}%
-              </strong>
-            </div>
-          ))
-        )}
-      </div>
-    </section>
-
-    <section style={panelStyle}>
-      <div
-        style={{
-          display: "flex",
-          gap: "10px",
-          flexWrap: "wrap",
-          marginBottom: "20px",
-        }}
-      >
-        <button
-          style={buttonStyle(activeTab === "market")}
-          onClick={() => setActiveTab("market")}
+      <div style={{ maxWidth: 1400, margin: "0 auto" }}>
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 16,
+            marginBottom: 25,
+          }}
         >
-          بازار ارزها
-        </button>
-
-        <button
-          style={buttonStyle(activeTab === "pools")}
-          onClick={() => setActiveTab("pools")}
-        >
-          استخرهای تازه
-        </button>
-      </div>
-
-      {activeTab === "market" && (
-        <>
-          <h2 style={{ marginTop: 0 }}>نمای کلی بازار</h2>
-
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "10px",
-              marginBottom: "18px",
-            }}
-          >
-            <input
-              style={inputStyle}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="جستجوی نام یا نماد ارز..."
-            />
-
-            <button
-              style={buttonStyle(sortMode === "change")}
-              onClick={() => setSortMode("change")}
-            >
-              بیشترین رشد
-            </button>
-
-            <button
-              style={buttonStyle(sortMode === "losers")}
-              onClick={() => setSortMode("losers")}
-            >
-              بیشترین ریزش
-            </button>
-
-            <button
-              style={buttonStyle(sortMode === "volume")}
-              onClick={() => setSortMode("volume")}
-            >
-              بیشترین حجم
-            </button>
+          <div>
+            <h1 style={{ fontSize: 27, fontWeight: 800, margin: 0 }}>
+              CryptoScope Pro
+            </h1>
+            <p style={{ color: "#94a3b8", marginTop: 8 }}>
+              پایش بازار ارزهای دیجیتال
+            </p>
           </div>
 
-          {loading && coins.length === 0 && (
-            <p style={{ color: "#9ca3af" }}>
-              در حال دریافت اطلاعات بازار...
-            </p>
-          )}
+          <button
+            onClick={() => {
+              loadMarket();
+              loadPools();
+            }}
+            style={buttonStyle(false)}
+          >
+            ↻ بروزرسانی اطلاعات
+          </button>
+        </header>
 
-          {marketError && coins.length === 0 && (
-            <p style={{ color: "#ef4444" }}>{marketError}</p>
-          )}
+        <section
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: 14,
+            marginBottom: 22,
+          }}
+        >
+          <div style={cardStyle}>
+            <div style={{ color: "#94a3b8", fontSize: 13 }}>
+              مجموع جفت‌ارزها
+            </div>
+            <div style={{ fontSize: 27, fontWeight: 800, marginTop: 10 }}>
+              {coins.length.toLocaleString("en-US")}
+            </div>
+          </div>
 
-          {!loading && coins.length === 0 && !marketError && (
-            <p style={{ color: "#9ca3af" }}>
-              هنوز اطلاعاتی از بازار دریافت نشده است.
-            </p>
-          )}
+          <div style={cardStyle}>
+            <div style={{ color: "#94a3b8", fontSize: 13 }}>
+              بازار Binance
+            </div>
+            <div style={{ fontSize: 27, fontWeight: 800, marginTop: 10 }}>
+              {binanceCount.toLocaleString("en-US")}
+            </div>
+          </div>
 
-          {coins.length > 0 && (
-            <div style={{ overflowX: "auto" }}>
-              <table style={tableStyle}>
+          <div style={cardStyle}>
+            <div style={{ color: "#94a3b8", fontSize: 13 }}>
+              بازار OKX
+            </div>
+            <div style={{ fontSize: 27, fontWeight: 800, marginTop: 10 }}>
+              {okxCount.toLocaleString("en-US")}
+            </div>
+          </div>
+
+          <div style={cardStyle}>
+            <div style={{ color: "#94a3b8", fontSize: 13 }}>
+              آخرین بروزرسانی
+            </div>
+            <div style={{ fontSize: 17, fontWeight: 700, marginTop: 13 }}>
+              {lastUpdated || "در انتظار اطلاعات"}
+            </div>
+          </div>
+        </section>
+
+        <nav
+          style={{
+            display: "flex",
+            gap: 10,
+            marginBottom: 20,
+            flexWrap: "wrap",
+          }}
+        >
+          <button
+            onClick={() => setActiveTab("market")}
+            style={buttonStyle(activeTab === "market")}
+          >
+            بازار ارزها
+          </button>
+
+          <button
+            onClick={() => setActiveTab("pools")}
+            style={buttonStyle(activeTab === "pools")}
+          >
+            استخرهای جدید
+          </button>
+        </nav>
+
+        {activeTab === "market" && (
+          <>
+            <section
+              style={{
+                ...cardStyle,
+                marginBottom: 18,
+                display: "flex",
+                gap: 12,
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>
+                  انتخاب صرافی
+                </h2>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    onClick={() => setExchangeFilter("all")}
+                    style={buttonStyle(exchangeFilter === "all")}
+                  >
+                    همه صرافی‌ها
+                  </button>
+
+                  <button
+                    onClick={() => setExchangeFilter("Binance")}
+                    style={buttonStyle(exchangeFilter === "Binance")}
+                  >
+                    Binance
+                  </button>
+
+                  <button
+                    onClick={() => setExchangeFilter("OKX")}
+                    style={buttonStyle(exchangeFilter === "OKX")}
+                  >
+                    OKX
+                  </button>
+                </div>
+              </div>
+
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="جستجوی نماد ارز..."
+                style={{
+                  background: "#0b1120",
+                  color: "#e2e8f0",
+                  border: "1px solid #334155",
+                  borderRadius: 9,
+                  padding: "12px 14px",
+                  minWidth: 220,
+                  outline: "none",
+                }}
+              />
+            </section>
+
+            <section
+              style={{
+                display: "flex",
+                gap: 8,
+                flexWrap: "wrap",
+                marginBottom: 16,
+              }}
+            >
+              <button
+                onClick={() => setSortMode("volume")}
+                style={buttonStyle(sortMode === "volume")}
+              >
+                بیشترین حجم معاملات
+              </button>
+
+              <button
+                onClick={() => setSortMode("change")}
+                style={buttonStyle(sortMode === "change")}
+              >
+                بیشترین رشد
+              </button>
+
+              <button
+                onClick={() => setSortMode("losers")}
+                style={buttonStyle(sortMode === "losers")}
+              >
+                بیشترین افت
+              </button>
+            </section>
+
+            {error && (
+              <div
+                style={{
+                  ...cardStyle,
+                  color: "#fca5a5",
+                  marginBottom: 16,
+                }}
+              >
+                {error}
+              </div>
+            )}
+
+            <section
+              style={{
+                ...cardStyle,
+                padding: 0,
+                overflowX: "auto",
+              }}
+            >
+              <table
+                style={{
+                  width: "100%",
+                  minWidth: 850,
+                  borderCollapse: "collapse",
+                  textAlign: "right",
+                }}
+              >
                 <thead>
-                  <tr style={{ color: "#9ca3af" }}>
-                    <th style={cellStyle}>ارز</th>
-                    <th style={cellStyle}>قیمت</th>
-                    <th style={cellStyle}>تغییر ۲۴ ساعت</th>
-                    <th style={cellStyle}>حجم معاملات</th>
-                    <th style={cellStyle}>بیشترین قیمت</th>
-                    <th style={cellStyle}>کمترین قیمت</th>
-                    <th style={cellStyle}>منبع</th>
+                  <tr style={{ background: "#1e293b", color: "#cbd5e1" }}>
+                    {[
+                      "ارز",
+                      "قیمت",
+                      "تغییر ۲۴ ساعته",
+                      "حجم معاملات",
+                      "بالاترین قیمت",
+                      "پایین‌ترین قیمت",
+                      "صرافی",
+                    ].map((heading) => (
+                      <th
+                        key={heading}
+                        style={{
+                          padding: 15,
+                          fontSize: 13,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {heading}
+                      </th>
+                    ))}
                   </tr>
-[20/09/1405 12:12 ق.ظ] Afshin Alinia: </thead>
+                </thead>
 
                 <tbody>
                   {filteredCoins.map((coin) => (
-                    <tr key={coin.symbol}>
-                      <td style={cellStyle}>
-                        <strong>{coin.symbol}</strong>
-                        <div
-                          style={{
-                            color: "#9ca3af",
-                            marginTop: "4px",
-                          }}
-                        >
-                          {coin.name}
-                        </div>
+                    <tr
+                      key={`${coin.source}-${coin.symbol}`}
+                      style={{ borderTop: "1px solid #26334b" }}
+                    >
+                      <td style={{ padding: 14, fontWeight: 700 }}>
+                        {coin.symbol}
                       </td>
 
-                      <td style={cellStyle}>
+                      <td style={{ padding: 14, direction: "ltr" }}>
                         ${formatPrice(coin.price)}
                       </td>
 
                       <td
                         style={{
-                          ...cellStyle,
-                          color: changeColor(coin.change24h),
-                          fontWeight: "bold",
+                          padding: 14,
+                          direction: "ltr",
+                          color:
+                            coin.change24h >= 0 ? "#4ade80" : "#fb7185",
+                          fontWeight: 700,
                         }}
                       >
-                        {coin.change24h > 0 ? "+" : ""}
+                        {coin.change24h >= 0 ? "+" : ""}
                         {coin.change24h.toFixed(2)}%
                       </td>
 
-                      <td style={cellStyle}>
+                      <td style={{ padding: 14, direction: "ltr" }}>
                         ${formatVolume(coin.quoteVolume)}
                       </td>
 
-                      <td style={cellStyle}>
+                      <td style={{ padding: 14, direction: "ltr" }}>
                         ${formatPrice(coin.high24h)}
                       </td>
 
-                      <td style={cellStyle}>
+                      <td style={{ padding: 14, direction: "ltr" }}>
                         ${formatPrice(coin.low24h)}
                       </td>
 
-                      <td style={cellStyle}>{coin.source}</td>
+                      <td style={{ padding: 14 }}>
+                        <span
+                          style={{
+                            color:
+                              coin.source === "Binance"
+                                ? "#fbbf24"
+                                : "#7dd3fc",
+                            fontWeight: 700,
+                          }}
+                        >
+                          {coin.source}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
 
-              {filteredCoins.length === 0 && (
-                <p style={{ color: "#9ca3af" }}>
-                  ارزی با این نام یا نماد پیدا نشد.
-                </p>
+              {!loading && filteredCoins.length === 0 && (
+                <div
+                  style={{
+                    padding: 35,
+                    textAlign: "center",
+                    color: "#94a3b8",
+                  }}
+                >
+                  ارزی برای نمایش پیدا نشد.
+                </div>
               )}
-            </div>
-          )}
-        </>
-      )}
 
-      {activeTab === "pools" && (
-        <>
-          <h2 style={{ marginTop: 0 }}>
-            استخرهای تازه ایجادشده
-          </h2>
+              {loading && (
+                <div
+                  style={{
+                    padding: 25,
+                    textAlign: "center",
+                    color: "#94a3b8",
+                  }}
+                >
+                  در حال دریافت اطلاعات بازار...
+                </div>
+              )}
+            </section>
 
-          <p style={{ color: "#9ca3af", fontSize: "13px" }}>
-            نمایش استخرهای جدید از شبکه‌های پشتیبانی‌شده.
-          </p>
+            <section
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                gap: 15,
+                marginTop: 22,
+              }}
+            >
+              <div style={cardStyle}>
+                <h3 style={{ marginTop: 0, color: "#4ade80" }}>
+                  پنج ارز برتر از نظر رشد
+                </h3>
 
-          {poolLoading && pools.length === 0 && (
-            <p style={{ color: "#9ca3af" }}>
-              در حال دریافت استخرهای تازه...
-            </p>
-          )}
+                {gainers.map((coin) => (
+                  <div
+                    key={`gainer-${coin.source}-${coin.symbol}`}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      padding: "9px 0",
+                      borderTop: "1px solid #26334b",
+                    }}
+                  >
+                    <span>{coin.symbol}</span>
+                    <span style={{ color: "#4ade80", direction: "ltr" }}>
+                      +{coin.change24h.toFixed(2)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
 
-          {poolError && pools.length === 0 && (
-            <p style={{ color: "#ef4444" }}>{poolError}</p>
-          )}
+              <div style={cardStyle}>
+                <h3 style={{ marginTop: 0, color: "#fb7185" }}>
+                  پنج ارز با بیشترین افت
+                </h3>
 
-          {!poolLoading && pools.length === 0 && !poolError && (
-            <p style={{ color: "#9ca3af" }}>
-              فعلاً استخر تازه‌ای از منابع انتخاب‌شده دریافت نشد.
-            </p>
-          )}
+                {losers.map((coin) => (
+                  <div
+                    key={`loser-${coin.source}-${coin.symbol}`}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      padding: "9px 0",
+                      borderTop: "1px solid #26334b",
+                    }}
+                  >
+                    <span>{coin.symbol}</span>
+                    <span style={{ color: "#fb7185", direction: "ltr" }}>
+                      {coin.change24h.toFixed(2)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
 
-          {pools.length > 0 && (
-            <div style={{ overflowX: "auto" }}>
-              <table style={tableStyle}>
-                <thead>
-                  <tr style={{ color: "#9ca3af" }}>
-                    <th style={cellStyle}>نام استخر</th>
-                    <th style={cellStyle}>شبکه</th>
-                    <th style={cellStyle}>قیمت دلاری</th>
-                    <th style={cellStyle}>حجم ۲۴ ساعته</th>
-                    <th style={cellStyle}>زمان ایجاد</th>
-                    <th style={cellStyle}>آدرس</th>
-                    <th style={cellStyle}>منبع</th>
-                  </tr>
-                </thead>
+        {activeTab === "pools" && (
+          <section style={{ ...cardStyle, overflowX: "auto" }}>
+            <h2 style={{ marginTop: 0 }}>استخرهای تازه ایجادشده</h2>
 
-                <tbody>
-                  {pools.map((pool) => (
-                    <tr key={pool.id}>
-                      <td style={cellStyle}>{pool.name}</td>
-                      <td style={cellStyle}>{pool.network}</td>
-                      <td style={cellStyle}>
-                        {pool.priceUsd ?? "—"}
-                      </td>
-                      <td style={cellStyle}>
-                        {pool.volume24h ?? "—"}
-                      </td>
-                      <td style={cellStyle}>
-                        {formatDate(pool.createdAt)}
-                      </td>
-                      <td style={cellStyle}>
-                        {pool.address ? (
-                          <span title={pool.address}>
-                            {pool.address.slice(0, 8)}...
-                            {pool.
- address.slice(-5)}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td style={cellStyle}>{pool.source}</td>
-                    </tr>
+            {poolError && (
+              <p style={{ color: "#fca5a5" }}>{poolError}</p>
+            )}
+
+            {poolLoading && (
+              <p style={{ color: "#94a3b8" }}>
+                در حال دریافت استخرهای جدید...
+              </p>
+            )}
+
+            <table
+              style={{
+                width: "100%",
+                minWidth: 700,
+                borderCollapse: "collapse",
+                textAlign: "right",
+              }}
+            >
+              <thead>
+                <tr style={{ color: "#94a3b8" }}>
+                  {[
+                    "نام استخر",
+                    "شبکه",
+                    "قیمت",
+                    "حجم ۲۴ ساعته",
+                    "آدرس",
+                    "زمان ایجاد",
+                  ].map((heading) => (
+                    <th
+                      key={heading}
+                      style={{ padding: 12, whiteSpace: "nowrap" }}
+                    >
+                      {heading}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </section>
+                </tr>
+              </thead>
 
-    <footer
-      style={{
-        textAlign: "center",
-        color: "#6b7280",
-        padding: "20px 0",
-        fontSize: "12px",
-      }}
-    >
-      CryptoScope — Crypto Market Monitoring
-    </footer>
-  </div>
-</main>
-);
+              <tbody>
+                {pools.map((pool) => (
+                  <tr
+                    key={pool.id || `${pool.network}-${pool.address}`}
+                    style={{ borderTop: "1px solid #26334b" }}
+                  >
+                    <td style={{ padding: 12 }}>{pool.name}</td>
+                    <td style={{ padding: 12 }}>{pool.network}</td>
+                    <td style={{ padding: 12, direction: "ltr" }}>
+                      {pool.priceUsd ?? "—"}
+                    </td>
+                    <td style={{ padding: 12, direction: "ltr" }}>
+                      {pool.volume24h ?? "—"}
+                    </td>
+                    <td
+                      style={{
+                        padding: 12,
+                        direction: "ltr",
+                        color: "#7dd3fc",
+                      }}
+                    >
+                      {pool.address
+                        ? `${pool.address.slice(0, 5)}...${pool.address.slice(-5)}`
+                        : "—"}
+                    </td>
+                    <td style={{ padding: 12 }}>
+                      {formatDate(pool.createdAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {!poolLoading && pools.length === 0 && (
+              <p style={{ color: "#94a3b8", textAlign: "center" }}>
+                در حال حاضر استخری برای نمایش وجود ندارد.
+              </p>
+            )}
+          </section>
+        )}
+
+        <footer
+          style={{
+            textAlign: "center",
+            color: "#64748b",
+            marginTop: 35,
+            fontSize: 12,
+          }}
+        >
+          CryptoScope Pro · اطلاعات بازار از Binance و OKX
+        </footer>
+      </div>
+    </main>
+  );
 }
