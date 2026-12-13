@@ -84,14 +84,15 @@ export default function ChartPage({
     } finally {
       setLoading(false);
     }
-  }, [exchange, symbol, marketType, interval]);
+  }, [exchange, symbol, marketType, interval]);useEffect(() => {
+  loadCandles();
 
-  useEffect(() => {
+  const timer = window.setInterval(() => {
     loadCandles();
-    const timer = setInterval(loadCandles, 10000);
+  }, 10000);
 
-    return () => clearInterval(timer);
-  }, [loadCandles]);
+  return () => window.clearInterval(timer);
+}, [loadCandles]);
 
   useEffect(() => {
     if (!chartContainer.current) return;
