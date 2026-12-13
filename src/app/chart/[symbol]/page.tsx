@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import {
   createChart,
   CandlestickSeries,
@@ -19,17 +20,11 @@ type Candle = {
 };
 
 const EXCHANGES = [
-  "binance",
-  "okx",
-  "bybit",
-  "kucoin",
-  "gate",
-  "bitget",
+  "binance", "okx", "bybit", "kucoin", "gate", "bitget",
 ];
 
 const INTERVALS = [
-  "1m", "5m", "15m", "30m",
-  "1h", "4h", "1d", "1w",
+  "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w",
 ];
 
 export default function ChartPage({
@@ -52,10 +47,10 @@ export default function ChartPage({
   const [error, setError] = useState("");
 
   const loadCandles = useCallback(async () => {
-    setLoading(true);
-    setError("");
-
     try {
+      setLoading(true);
+      setError("");
+
       const query = new URLSearchParams({
         exchange,
         symbol,
@@ -71,28 +66,36 @@ export default function ChartPage({
 
       const result = await response.json();
 
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || "خطا در دریافت اطلاعات نمودار");
+      if (!response.ok || result.success !== true) {
+        throw new Error(
+          result.error || `خطای API: ${response.status}`
+        );
       }
 
-      setCandles(result.candles || []);
+      if (!Array.isArray(result.candles) || result.candles.length === 0) {
+        throw new Error("هیچ کندلی از صرافی دریافت نشد.");
+      }
+
+      setCandles(result.candles);
     } catch (err) {
+      setCandles([]);
       setError(
         err instanceof Error ? err.message : "خطای نامشخص"
       );
-      setCandles([]);
     } finally {
       setLoading(false);
     }
-  }, [exchange, symbol, marketType, interval]);useEffect(() => {
-  loadCandles();
+  }, [exchange, symbol, marketType, interval]);
 
-  const timer = window.setInterval(() => {
+  useEffect(() => {
     loadCandles();
-  }, 10000);
 
-  return () => window.clearInterval(timer);
-}, [loadCandles]);
+    const timer = window.setInterval(() => {
+      loadCandles();
+    }, 10000);
+
+    return () => window.clearInterval(timer);
+  }, [loadCandles]);
 
   useEffect(() => {
     if (!chartContainer.current) return;
@@ -160,64 +163,56 @@ export default function ChartPage({
   }, []);
 
   useEffect(() => {
-    if (!candleSeriesRef.current || !volumeSeriesRef.current) return;
+    const candleSeries = candleSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    const chart = chartRef.current;
+
+    if (!candleSeries || !volumeSeries || !chart) return;
     if (candles.length === 0) return;
 
-    candleSeriesRef.current.setData(
-      candles.map((c) => ({
-        time: c.time as any,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
+    const sorted = [...candles].sort((a, b) => a.time - b.time);
 
-    volumeSeriesRef.current.setData(
-      candles.map((c) => ({
-        time: c.time as any,
-        value: c.volume,
-        color:
-          c.close >= c.open
-            ? "rgba(22,163,74,0.55)"
-            : "rgba(239,68,68,0.55)",
-      }))
-    );
+    const candleData = sorted.map((c) => ({
+      time: Math.floor(c.time) as any,
+      open: Number(c.open),
+      high: Number(c.high),
+      low: Number(c.low),
+      close: Number(c.close),
+    }));
 
-    chartRef.current?.timeScale().fitContent();
+    const volumeData = sorted.map((c) => ({
+      time: Math.floor(c.time) as any,
+      value: Number(c.volume),
+      color: c.close >= c.open
+        ? "rgba(22,163,74,0.55)"
+        : "rgba(239,68,68,0.55)",
+    }));
+
+    candleSeries.setData(candleData);
+    volumeSeries.setData(volumeData);
+    chart.timeScale().fitContent();
   }, [candles]);
 
   const last = candles[candles.length - 1];
 
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        background: "#080e19",
-        color: "#e2e8f0",
-        padding: "20px",
-        fontFamily: "Arial, sans-serif",
-      }}
-    >
-      <div
-        style={{
-          maxWidth: 1500,
-          margin: "0 auto",
-        }}
-      >
-        <header
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 16,
-            marginBottom: 20,
-          }}
-        >
+    <main style={{
+      minHeight: "100vh",
+      background: "#080e19",
+      color: "#e2e8f0",
+      padding: 20,
+      fontFamily: "Arial, sans-serif",
+    }}>
+      <div style={{ maxWidth: 1500, margin: "0 auto" }}>
+        <header style={{
+          display: "flex",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 16,
+          marginBottom: 20,
+        }}>
           <div>
-            <h1 style={{ fontSize: 26, margin: 0 }}>
-              {symbol}
-            </h1>
+            <h1 style={{ fontSize: 26, margin: 0 }}>{symbol}</h1>
             <p style={{ color: "#94a3b8" }}>
               CryptoScope Professional Chart
             </p>
@@ -237,19 +232,15 @@ export default function ChartPage({
           )}
         </header>
 
-        <section
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 10,
-            marginBottom: 16,
-          }}
-        >
-          <select
-            value={exchange}
+        <section style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 10,
+          marginBottom: 16,
+        }}>
+          <select value={exchange}
             onChange={(e) => setExchange(e.target.value)}
-            style={controlStyle}
-          >
+            style={controlStyle}>
             {EXCHANGES.map((item) => (
               <option key={item} value={item}>
                 {item.toUpperCase()}
@@ -257,78 +248,58 @@ export default function ChartPage({
             ))}
           </select>
 
-          <select
-            value={marketType}
+          <select value={marketType}
             onChange={(e) => setMarketType(e.target.value)}
-            style={controlStyle}
-          >
+            style={controlStyle}>
             <option value="spot">Spot</option>
             <option value="futures">Futures</option>
           </select>
 
           {INTERVALS.map((item) => (
-            <button
-              key={item}
+            <button key={item}
               onClick={() => setInterval(item)}
               style={{
                 ...controlStyle,
-                background:
-                  interval === item ? "#2563eb" : "#172033",
-                borderColor:
-                  interval === item ? "#3b82f6" : "#334155",
-              }}
-            >
+                background: interval === item ? "#2563eb" : "#172033",
+              }}>
               {item}
             </button>
           ))}
 
-          <button
-            onClick={loadCandles}
-            style={controlStyle}
-          >
+          <button onClick={loadCandles} style={controlStyle}>
             بروزرسانی
           </button>
         </section>
 
         {loading && (
-          <p style={{ color: "#93c5fd" }}>
-            در حال دریافت کندل‌ها...
-          </p>
+          <p style={{ color: "#93c5fd" }}>در حال دریافت کندل‌ها...</p>
         )}
 
         {error && (
-          <p style={{ color: "#f87171" }}>
-            {error}
-          </p>
+          <p style={{ color: "#f87171" }}>{error}</p>
         )}
 
-        <div
-          style={{
-            border: "1px solid #263449",
-            borderRadius: 12,
-            padding: 8,
-            background: "#0b1220",
-          }}
-        >
-          <div
-            ref={chartContainer}
-            style={{
-              width: "100%",
-              height: 620,
-            }}
-          />
+        <div style={{
+          border: "1px solid #263449",
+          borderRadius: 12,
+          padding: 8,
+          background: "#0b1220",
+        }}>
+          <div ref={chartContainer} style={{
+            width: "100%",
+            height: 620,
+          }} />
         </div>
 
         <p style={{ color: "#64748b", marginTop: 12 }}>
-          داده‌های نمودار از API کندل CryptoScope دریافت می‌شوند.
-          بروزرسانی خودکار هر ۱۰ ثانیه انجام می‌شود.
+          دریافت کندل از API کریپتواسکوپ؛ بروزرسانی خودکار هر ۱۰ ثانیه.
         </p>
       </div>
     </main>
   );
 }
 
-const controlStyle: React.CSSProperties = {
+const controlStyle: CSSProperties = {
   background: "#172033",
   color: "#e2e8f0",
   border: "1px solid #334155",
