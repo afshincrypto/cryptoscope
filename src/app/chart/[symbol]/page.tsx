@@ -1,8 +1,16 @@
 
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
 import type { CSSProperties } from "react";
+
 import {
   createChart,
   CandlestickSeries,
@@ -20,11 +28,23 @@ type Candle = {
 };
 
 const EXCHANGES = [
-  "binance", "okx", "bybit", "kucoin", "gate", "bitget",
+  "binance",
+  "okx",
+  "bybit",
+  "kucoin",
+  "gate",
+  "bitget",
 ];
 
 const INTERVALS = [
-  "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w",
+  "1m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "4h",
+  "1d",
+  "1w",
 ];
 
 export default function ChartPage({
@@ -42,10 +62,46 @@ export default function ChartPage({
   const [exchange, setExchange] = useState("binance");
   const [marketType, setMarketType] = useState("spot");
   const [interval, setInterval] = useState("1m");
+
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [chartType, setChartType] = useState<"candles" | "heikin">("candles");
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // محاسبه کندل‌های Heikin Ashi
+  const displayCandles = useMemo(() => {
+    if (chartType === "candles") return candles;
+
+    let previousOpen = 0;
+    let previousClose = 0;
+
+    return candles.map((c, index) => {
+      const haClose =
+        (c.open + c.high + c.low + c.close) / 4;
+
+      const haOpen =
+        index === 0
+          ? (c.open + c.close) / 2
+          : (previousOpen + previousClose) / 2;
+
+      const haHigh = Math.max(c.high, haOpen, haClose);
+      const haLow = Math.min(c.low, haOpen, haClose);
+
+      previousOpen = haOpen;
+      previousClose = haClose;
+
+      return {
+        ...c,
+        open: haOpen,
+        high: haHigh,
+        low: haLow,
+        close: haClose,
+      };
+    });
+  }, [candles, chartType]);
+
+  // دریافت اطلاعات کندل‌ها
   const loadCandles = useCallback(async () => {
     try {
       setLoading(true);
@@ -72,21 +128,28 @@ export default function ChartPage({
         );
       }
 
-      if (!Array.isArray(result.candles) || result.candles.length === 0) {
-        throw new Error("هیچ کندلی از صرافی دریافت نشد.");
+      if (
+        !Array.isArray(result.candles) ||
+        result.candles.length === 0
+      ) {
+        throw new Error("هیچ کندلی دریافت نشد.");
       }
 
       setCandles(result.candles);
     } catch (err) {
       setCandles([]);
+
       setError(
-        err instanceof Error ? err.message : "خطای نامشخص"
+        err instanceof Error
+          ? err.message
+          : "خطای نامشخص"
       );
     } finally {
       setLoading(false);
     }
   }, [exchange, symbol, marketType, interval]);
 
+  // بروزرسانی خودکار
   useEffect(() => {
     loadCandles();
 
@@ -97,11 +160,13 @@ export default function ChartPage({
     return () => window.clearInterval(timer);
   }, [loadCandles]);
 
+  // ساخت نمودار
   useEffect(() => {
     if (!chartContainer.current) return;
 
     const chart = createChart(chartContainer.current, {
       autoSize: true,
+
       layout: {
         background: {
           type: ColorType.Solid,
@@ -109,39 +174,49 @@ export default function ChartPage({
         },
         textColor: "#cbd5e1",
       },
+
       grid: {
         vertLines: { color: "#1e293b" },
         horzLines: { color: "#1e293b" },
       },
+
       rightPriceScale: {
         borderColor: "#334155",
       },
+
       timeScale: {
         borderColor: "#334155",
         timeVisible: true,
         secondsVisible: false,
       },
+
       crosshair: {
         vertLine: { color: "#64748b" },
         horzLine: { color: "#64748b" },
       },
     });
 
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#16a34a",
-      downColor: "#ef4444",
-      borderUpColor: "#16a34a",
-      borderDownColor: "#ef4444",
-      wickUpColor: "#16a34a",
-      wickDownColor: "#ef4444",
-    });
+    const candleSeries = chart.addSeries(
+      CandlestickSeries,
+      {
+        upColor: "#16a34a",
+        downColor: "#ef4444",
+        borderUpColor: "#16a34a",
+        borderDownColor: "#ef4444",
+        wickUpColor: "#16a34a",
+        wickDownColor: "#ef4444",
+      }
+    );
 
-    const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: "volume" },
-      priceScaleId: "",
-      lastValueVisible: false,
-      priceLineVisible: false,
-    });
+    const volumeSeries = chart.addSeries(
+      HistogramSeries,
+      {
+        priceFormat: { type: "volume" },
+        priceScaleId: "",
+        lastValueVisible: false,
+        priceLineVisible: false,
+      }
+    );
 
     volumeSeries.priceScale().applyOptions({
       scaleMargins: {
@@ -162,15 +237,19 @@ export default function ChartPage({
     };
   }, []);
 
+  // نمایش کندل‌ها و حجم معاملات
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     const chart = chartRef.current;
 
     if (!candleSeries || !volumeSeries || !chart) return;
-    if (candles.length === 0) return;
 
-    const sorted = [...candles].sort((a, b) => a.time - b.time);
+    if (displayCandles.length === 0) return;
+
+    const sorted = [...displayCandles].sort(
+      (a, b) => a.time - b.time
+    );
 
     const candleData = sorted.map((c) => ({
       time: Math.floor(c.time) as any,
@@ -183,36 +262,46 @@ export default function ChartPage({
     const volumeData = sorted.map((c) => ({
       time: Math.floor(c.time) as any,
       value: Number(c.volume),
-      color: c.close >= c.open
-        ? "rgba(22,163,74,0.55)"
-        : "rgba(239,68,68,0.55)",
+      color:
+        c.close >= c.open
+          ? "rgba(22,163,74,0.55)"
+          : "rgba(239,68,68,0.55)",
     }));
 
     candleSeries.setData(candleData);
     volumeSeries.setData(volumeData);
+
     chart.timeScale().fitContent();
-  }, [candles]);
+  }, [displayCandles]);
 
   const last = candles[candles.length - 1];
 
   return (
-    <main style={{
-      minHeight: "100vh",
-      background: "#080e19",
-      color: "#e2e8f0",
-      padding: 20,
-      fontFamily: "Arial, sans-serif",
-    }}>
+    <main
+      style={{
+        minHeight: "100vh",
+        background: "#080e19",
+        color: "#e2e8f0",
+        padding: 20,
+        fontFamily: "Arial, sans-serif",
+      }}
+    >
       <div style={{ maxWidth: 1500, margin: "0 auto" }}>
-        <header style={{
-          display: "flex",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 16,
-          marginBottom: 20,
-        }}>
+
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 16,
+            marginBottom: 20,
+          }}
+        >
           <div>
-            <h1 style={{ fontSize: 26, margin: 0 }}>{symbol}</h1>
+            <h1 style={{ fontSize: 26, margin: 0 }}>
+              {symbol}
+            </h1>
+
             <p style={{ color: "#94a3b8" }}>
               CryptoScope Professional Chart
             </p>
@@ -225,6 +314,7 @@ export default function ChartPage({
                   maximumFractionDigits: 8,
                 })}
               </strong>
+
               <p style={{ color: "#94a3b8", margin: 4 }}>
                 آخرین قیمت دریافتی
               </p>
@@ -232,15 +322,46 @@ export default function ChartPage({
           )}
         </header>
 
-        <section style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          marginBottom: 16,
-        }}>
-          <select value={exchange}
+        <section
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 16,
+          }}
+        >
+
+          <button
+            onClick={() => setChartType("candles")}
+            style={{
+              ...controlStyle,
+              background:
+                chartType === "candles"
+                  ? "#2563eb"
+                  : "#172033",
+            }}
+          >
+            Candlestick
+          </button>
+
+          <button
+            onClick={() => setChartType("heikin")}
+            style={{
+              ...controlStyle,
+              background:
+                chartType === "heikin"
+                  ? "#2563eb"
+                  : "#172033",
+            }}
+          >
+            Heikin Ashi
+          </button>
+
+          <select
+            value={exchange}
             onChange={(e) => setExchange(e.target.value)}
-            style={controlStyle}>
+            style={controlStyle}
+          >
             {EXCHANGES.map((item) => (
               <option key={item} value={item}>
                 {item.toUpperCase()}
@@ -248,52 +369,73 @@ export default function ChartPage({
             ))}
           </select>
 
-          <select value={marketType}
+          <select
+            value={marketType}
             onChange={(e) => setMarketType(e.target.value)}
-            style={controlStyle}>
+            style={controlStyle}
+          >
             <option value="spot">Spot</option>
             <option value="futures">Futures</option>
           </select>
 
           {INTERVALS.map((item) => (
-            <button key={item}
+            <button
+              key={item}
               onClick={() => setInterval(item)}
               style={{
                 ...controlStyle,
-                background: interval === item ? "#2563eb" : "#172033",
-              }}>
+                background:
+                  interval === item
+                    ? "#2563eb"
+                    : "#172033",
+              }}
+            >
               {item}
             </button>
           ))}
 
-          <button onClick={loadCandles} style={controlStyle}>
+          <button
+            onClick={loadCandles}
+            style={controlStyle}
+          >
             بروزرسانی
           </button>
         </section>
 
         {loading && (
-          <p style={{ color: "#93c5fd" }}>در حال دریافت کندل‌ها...</p>
+          <p style={{ color: "#93c5fd" }}>
+            در حال دریافت کندل‌ها...
+          </p>
         )}
 
         {error && (
-          <p style={{ color: "#f87171" }}>{error}</p>
+          <p style={{ color: "#f87171" }}>
+            {error}
+          </p>
         )}
 
-        <div style={{
-          border: "1px solid #263449",
-          borderRadius: 12,
-          padding: 8,
-          background: "#0b1220",
-        }}>
-          <div ref={chartContainer} style={{
-            width: "100%",
-            height: 620,
-          }} />
+        <div
+          style={{
+            border: "1px solid #263449",
+            borderRadius: 12,
+            padding: 8,
+            background: "#0b1220",
+          }}
+        >
+          <div
+            ref={chartContainer}
+            style={{
+              width: "100%",
+              height: 620,
+            }}
+          />
         </div>
 
         <p style={{ color: "#64748b", marginTop: 12 }}>
-          دریافت کندل از API کریپتواسکوپ؛ بروزرسانی خودکار هر ۱۰ ثانیه.
+          داده‌های نمودار از API کندل CryptoScope دریافت می‌شوند.
+          بروزرسانی خودکار هر ۱۰ ثانیه انجام می‌شود.
         </p>
+
       </div>
     </main>
   );
