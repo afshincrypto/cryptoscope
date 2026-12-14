@@ -28,6 +28,52 @@ type Candle = {
   volume: number;
 };
 
+type MAKey = "high" | "low" | "ma55" | "ma99" | "ma200";
+
+const MA_CONFIG: {
+  key: MAKey;
+  label: string;
+  color: string;
+  field: "high" | "low" | "close";
+  defaultPeriod: number;
+}[] = [
+  {
+    key: "high",
+    label: "MA 20 HIGH",
+    color: "#22c55e",
+    field: "high",
+    defaultPeriod: 20,
+  },
+  {
+    key: "low",
+    label: "MA 20 LOW",
+    color: "#ef4444",
+    field: "low",
+    defaultPeriod: 20,
+  },
+  {
+    key: "ma55",
+    label: "MA 55",
+    color: "#facc15",
+    field: "close",
+    defaultPeriod: 55,
+  },
+  {
+    key: "ma99",
+    label: "MA 99",
+    color: "#38bdf8",
+    field: "close",
+    defaultPeriod: 99,
+  },
+  {
+    key: "ma200",
+    label: "MA 200",
+    color: "#c084fc",
+    field: "close",
+    defaultPeriod: 200,
+  },
+];
+
 const EXCHANGES = [
   "binance",
   "okx",
@@ -48,53 +94,61 @@ const INTERVALS = [
   "1w",
 ];
 
-const EMA_PERIODS = [9, 20, 50, 100];
 const RSI_PERIODS = [7, 14, 21];
 
 const controlStyle: CSSProperties = {
   background: "#172033",
   color: "#e2e8f0",
   border: "1px solid #334155",
-  borderRadius: 7,
-  padding: "10px 13px",
+  borderRadius: 6,
+  padding: "7px 10px",
   cursor: "pointer",
-  fontSize: 13,
+  fontSize: 12,
+};
+
+const panelStyle: CSSProperties = {
+  background: "#101a2b",
+  border: "1px solid #263449",
+  borderRadius: 8,
+  padding: 10,
 };
 
 // ===============================
-// EMA CALCULATION
+// SIMPLE MOVING AVERAGE
 // ===============================
 
-function calculateEMA(
+function calculateSMA(
   candles: Candle[],
-  period: number
+  period: number,
+  field: "high" | "low" | "close"
 ) {
-  if (candles.length < period) return [];
+  if (
+    period < 1 ||
+    candles.length < period
+  ) {
+    return [];
+  }
 
-  const multiplier = 2 / (period + 1);
+  const result: {
+    time: number;
+    value: number;
+  }[] = [];
 
-  let previousEMA =
-    candles
-      .slice(0, period)
-      .reduce((sum, candle) => sum + candle.close, 0) /
-    period;
+  let sum = 0;
 
-  const result = [
-    {
-      time: Math.floor(candles[period - 1].time) as any,
-      value: previousEMA,
-    },
-  ];
+  for (let i = 0; i < candles.length; i++) {
+    sum += candles[i][field];
 
-  for (let i = period; i < candles.length; i++) {
-    previousEMA =
-      candles[i].close * multiplier +
-      previousEMA * (1 - multiplier);
+    if (i >= period) {
+      sum -= candles[i - period][field];
+    }
 
-    result.push({
-      time: Math.floor(candles[i].time) as any,
-      value: previousEMA,
-    });
+    if (i >= period - 1) {
+      result.push({
+        time: Math.floor(candles[i].time) as any,
+        value: sum / period,
+      });
+    }
   }
 
   return result;
@@ -174,26 +228,29 @@ export default function ChartPage({
     params.symbol
   ).toUpperCase();
 
-  // Main chart references
+  // MAIN REFERENCES
+
   const chartContainer = useRef<HTMLDivElement>(null);
   const chartRef = useRef<any>(null);
 
   const candleSeriesRef = useRef<any>(null);
   const volumeSeriesRef = useRef<any>(null);
-  const emaSeriesRef = useRef<any>(null);
 
-  // RSI references
+  const maSeriesRef = useRef<any[]>([]);
+
+  // RSI REFERENCES
+
   const rsiContainerRef = useRef<HTMLDivElement>(null);
   const rsiChartRef = useRef<any>(null);
   const rsiSeriesRef = useRef<any>(null);
   const rsi70Ref = useRef<any>(null);
   const rsi30Ref = useRef<any>(null);
 
-  // Prevent resetting zoom on automatic updates
   const lastViewKeyRef = useRef("");
   const rsiInitialFitRef = useRef(false);
 
-  // Main settings
+  // MARKET SETTINGS
+
   const [exchange, setExchange] = useState("binance");
   const [marketType, setMarketType] = useState("spot");
   const [interval, setInterval] = useState("1m");
@@ -204,15 +261,35 @@ export default function ChartPage({
     "candles" | "heikin"
   >("candles");
 
-  // EMA settings
-  const [showEMA, setShowEMA] = useState(false);
-  const [emaPeriod, setEmaPeriod] = useState(20);
+  // MOVING AVERAGE SETTINGS
 
-  // RSI settings
-  const [showRSI, setShowRSI] = useState(false);
+  const [maEnabled, setMaEnabled] = useState<
+    Record<MAKey, boolean>
+  >({
+    high: true,
+    low: true,
+    ma55: true,
+    ma99: true,
+    ma200: true,
+  });
+
+  const [maPeriods, setMaPeriods] = useState<
+    Record<MAKey, number>
+  >({
+    high: 20,
+    low: 20,
+    ma55: 55,
+    ma99: 99,
+    ma200: 200,
+  });
+
+  // RSI SETTINGS
+
+  const [showRSI, setShowRSI] = useState(true);
   const [rsiPeriod, setRsiPeriod] = useState(14);
 
-  // Loading and errors
+  // STATUS
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -309,7 +386,6 @@ export default function ChartPage({
     }
   }, [exchange, symbol, marketType, interval]);
 
-  // Automatic update every 10 seconds
   useEffect(() => {
     loadCandles();
 
@@ -359,6 +435,9 @@ export default function ChartPage({
           vertLine: { color: "#64748b" },
           horzLine: { color: "#64748b" },
         },
+
+        handleScroll: true,
+        handleScale: true,
       }
     );
 
@@ -386,26 +465,31 @@ export default function ChartPage({
 
     volumeSeries.priceScale().applyOptions({
       scaleMargins: {
-        top: 0.82,
+        top: 0.84,
         bottom: 0,
       },
     });
 
-    const emaSeries = chart.addSeries(
-      LineSeries,
-      {
-        color: "#facc15",
-        lineWidth: 2,
-        priceLineVisible: false,
-        lastValueVisible: true,
-        crosshairMarkerVisible: true,
-      }
+    // CREATE FIVE MA LINES
+
+    const maSeries = MA_CONFIG.map((config) =>
+      chart.addSeries(
+        LineSeries,
+        {
+          color: config.color,
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: false,
+          title: config.label,
+        }
+      )
     );
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
-    emaSeriesRef.current = emaSeries;
+    maSeriesRef.current = maSeries;
 
     return () => {
       chart.remove();
@@ -413,7 +497,7 @@ export default function ChartPage({
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
-      emaSeriesRef.current = null;
+      maSeriesRef.current = [];
     };
   }, []);
 
@@ -453,8 +537,6 @@ export default function ChartPage({
     candleSeries.setData(candleData);
     volumeSeries.setData(volumeData);
 
-    // Fit only when market settings change,
-    // not on every automatic data update.
     const viewKey =
       `${exchange}:${symbol}:${marketType}:${interval}:${chartType}`;
 
@@ -472,26 +554,35 @@ export default function ChartPage({
   ]);
 
   // ===============================
-  // UPDATE EMA
+  // UPDATE FIVE MOVING AVERAGES
   // ===============================
 
   useEffect(() => {
-    const emaSeries = emaSeriesRef.current;
+    const series = maSeriesRef.current;
 
-    if (!emaSeries) return;
+    if (series.length !== MA_CONFIG.length) return;
 
-    if (!showEMA) {
-      emaSeries.setData([]);
-      return;
-    }
+    MA_CONFIG.forEach((config, index) => {
+      const line = series[index];
 
-    const emaData = calculateEMA(
-      displayCandles,
-      emaPeriod
-    );
+      if (!line) return;
 
-    emaSeries.setData(emaData);
-  }, [displayCandles, showEMA, emaPeriod]);
+      if (!maEnabled[config.key]) {
+        line.setData([]);
+        return;
+      }
+
+      const period = maPeriods[config.key];
+
+      const data = calculateSMA(
+        displayCandles,
+        period,
+        config.field
+      );
+
+      line.setData(data);
+    });
+  }, [displayCandles, maEnabled, maPeriods]);
 
   // ===============================
   // CREATE RSI CHART
@@ -504,7 +595,6 @@ export default function ChartPage({
       rsiContainerRef.current,
       {
         autoSize: true,
-        height: 190,
 
         layout: {
           background: {
@@ -532,17 +622,20 @@ export default function ChartPage({
           timeVisible: true,
           secondsVisible: false,
         },
+
+        handleScroll: true,
+        handleScale: true,
       }
     );
 
     const rsiSeries = chart.addSeries(
       LineSeries,
       {
-        color: "#a78bfa",
+        color: "#c084fc",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
-        crosshairMarkerVisible: true,
+        crosshairMarkerVisible: false,
       }
     );
 
@@ -631,7 +724,6 @@ export default function ChartPage({
       }))
     );
 
-    // Initial fit only. Automatic updates preserve RSI zoom.
     if (!rsiInitialFitRef.current) {
       chart.timeScale().fitContent();
       rsiInitialFitRef.current = true;
@@ -645,6 +737,35 @@ export default function ChartPage({
   const last = candles[candles.length - 1];
 
   // ===============================
+  // TOGGLE MA
+  // ===============================
+
+  const toggleMA = (key: MAKey) => {
+    setMaEnabled((previous) => ({
+      ...previous,
+      [key]: !previous[key],
+    }));
+  };
+
+  // ===============================
+  // CHANGE MA PERIOD
+  // ===============================
+
+  const changeMAPeriod = (
+    key: MAKey,
+    value: string
+  ) => {
+    const number = Number(value);
+
+    if (!Number.isFinite(number)) return;
+
+    setMaPeriods((previous) => ({
+      ...previous,
+      [key]: Math.max(2, Math.min(500, number)),
+    }));
+  };
+
+  // ===============================
   // USER INTERFACE
   // ===============================
 
@@ -654,11 +775,16 @@ export default function ChartPage({
         minHeight: "100vh",
         background: "#080e19",
         color: "#e2e8f0",
-        padding: 20,
+        padding: "12px",
         fontFamily: "Arial, sans-serif",
       }}
     >
-      <div style={{ maxWidth: 1500, margin: "0 auto" }}>
+      <div
+        style={{
+          maxWidth: 1500,
+          margin: "0 auto",
+        }}
+      >
 
         {/* HEADER */}
 
@@ -666,31 +792,49 @@ export default function ChartPage({
           style={{
             display: "flex",
             justifyContent: "space-between",
+            alignItems: "center",
             flexWrap: "wrap",
-            gap: 16,
-            marginBottom: 20,
+            gap: 10,
+            marginBottom: 12,
           }}
         >
           <div>
-            <h1 style={{ fontSize: 26, margin: 0 }}>
+            <h1
+              style={{
+                fontSize: 22,
+                margin: 0,
+              }}
+            >
               {symbol}
             </h1>
 
-            <p style={{ color: "#94a3b8" }}>
+            <p
+              style={{
+                color: "#94a3b8",
+                fontSize: 12,
+                margin: "5px 0",
+              }}
+            >
               CryptoScope Professional Chart
             </p>
           </div>
 
           {last && (
-            <div>
-              <strong style={{ fontSize: 24 }}>
+            <div style={{ textAlign: "right" }}>
+              <strong style={{ fontSize: 20 }}>
                 {last.close.toLocaleString("en-US", {
                   maximumFractionDigits: 8,
                 })}
               </strong>
 
-              <p style={{ color: "#94a3b8", margin: 4 }}>
-                آخرین قیمت دریافتی
+              <p
+                style={{
+                  color: "#94a3b8",
+                  fontSize: 11,
+                  margin: 3,
+                }}
+              >
+                آخرین قیمت
               </p>
             </div>
           )}
@@ -702,8 +846,8 @@ export default function ChartPage({
           style={{
             display: "flex",
             flexWrap: "wrap",
-            gap: 10,
-            marginBottom: 16,
+            gap: 6,
+            marginBottom: 10,
           }}
         >
           <button
@@ -777,60 +921,151 @@ export default function ChartPage({
           </button>
         </section>
 
-        {/* INDICATORS */}
+        {/* MOVING AVERAGES */}
 
         <section
           style={{
+            ...panelStyle,
+            marginBottom: 10,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              marginBottom: 10,
+            }}
+          >
+            <strong
+              style={{
+                color: "#facc15",
+                fontSize: 13,
+              }}
+            >
+              MOVING AVERAGES
+            </strong>
+
+            <span
+              style={{
+                color: "#94a3b8",
+                fontSize: 11,
+              }}
+            >
+              تنظیم مستقل هر خط
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns:
+                "repeat(auto-fit, minmax(155px, 1fr))",
+              gap: 8,
+            }}
+          >
+            {MA_CONFIG.map((config) => (
+              <div
+                key={config.key}
+                style={{
+                  background: "#0b1220",
+                  border: "1px solid #263449",
+                  borderRadius: 7,
+                  padding: 8,
+                }}
+              >
+                <button
+                  onClick={() => toggleMA(config.key)}
+                  style={{
+                    ...controlStyle,
+                    width: "100%",
+                    marginBottom: 7,
+                    borderColor: config.color,
+                    color: config.color,
+                    background: maEnabled[config.key]
+                      ? "#172033"
+                      : "#080e19",
+                  }}
+                >
+                  {maEnabled[config.key] ? "● روشن" : "○ خاموش"}
+                  {" "}
+                  {config.label}
+                </button>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "#94a3b8",
+                    }}
+                  >
+                    Period
+                  </span>
+
+                  <input
+                    type="number"
+                    min={2}
+                    max={500}
+                    value={maPeriods[config.key]}
+                    onChange={(e) =>
+                      changeMAPeriod(
+                        config.key,
+                        e.target.value
+                      )
+                    }
+                    style={{
+                      width: "100%",
+                      minWidth: 0,
+                      boxSizing: "border-box",
+                      background: "#172033",
+                      color: "#fff",
+                      border: `1px solid ${config.color}`,
+                      borderRadius: 5,
+                      padding: 6,
+                      fontSize: 12,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* RSI SETTINGS */}
+
+        <section
+          style={{
+            ...panelStyle,
             display: "flex",
             alignItems: "center",
             flexWrap: "wrap",
-            gap: 10,
-            padding: 14,
-            marginBottom: 16,
-            border: "1px solid #263449",
-            borderRadius: 10,
-            background: "#101a2b",
+            gap: 9,
+            marginBottom: 10,
           }}
         >
-          <strong style={{ color: "#facc15" }}>
-            INDICATORS
-          </strong>
-
-          {/* EMA */}
-
-          <button
-            onClick={() => setShowEMA(!showEMA)}
+          <strong
             style={{
-              ...controlStyle,
-              background: showEMA ? "#854d0e" : "#172033",
-              borderColor: showEMA ? "#facc15" : "#334155",
+              color: "#c084fc",
+              fontSize: 13,
             }}
           >
-            {showEMA ? "✓ EMA روشن" : "EMA خاموش"}
-          </button>
-
-          <select
-            value={emaPeriod}
-            onChange={(e) =>
-              setEmaPeriod(Number(e.target.value))
-            }
-            style={controlStyle}
-          >
-            {EMA_PERIODS.map((period) => (
-              <option key={period} value={period}>
-                EMA {period}
-              </option>
-            ))}
-          </select>
-
-          {/* RSI */}
+            RSI
+          </strong>
 
           <button
             onClick={() => setShowRSI(!showRSI)}
             style={{
               ...controlStyle,
               background: showRSI ? "#5b21b6" : "#172033",
-              borderColor: showRSI ? "#a78bfa" : "#334155",
+              borderColor: "#a78bfa",
             }}
           >
             {showRSI ? "✓ RSI روشن" : "RSI خاموش"}
@@ -854,13 +1089,13 @@ export default function ChartPage({
         {/* STATUS */}
 
         {loading && (
-          <p style={{ color: "#93c5fd" }}>
+          <p style={{ color: "#93c5fd", fontSize: 12 }}>
             در حال دریافت کندل‌ها...
           </p>
         )}
 
         {error && (
-          <p style={{ color: "#f87171" }}>
+          <p style={{ color: "#f87171", fontSize: 13 }}>
             {error}
           </p>
         )}
@@ -870,16 +1105,17 @@ export default function ChartPage({
         <div
           style={{
             border: "1px solid #263449",
-            borderRadius: 12,
-            padding: 8,
+            borderRadius: 9,
+            padding: 5,
             background: "#0b1220",
+            overflow: "hidden",
           }}
         >
           <div
             ref={chartContainer}
             style={{
               width: "100%",
-              height: 620,
+              height: 430,
             }}
           />
         </div>
@@ -889,11 +1125,11 @@ export default function ChartPage({
         {showRSI && (
           <div
             style={{
-              marginTop: 12,
-              padding: 12,
+              marginTop: 9,
+              padding: 8,
               background: "#0b1220",
               border: "1px solid #263449",
-              borderRadius: 12,
+              borderRadius: 9,
             }}
           >
             <div
@@ -901,36 +1137,56 @@ export default function ChartPage({
                 display: "flex",
                 alignItems: "center",
                 flexWrap: "wrap",
-                gap: 18,
-                marginBottom: 8,
+                gap: 12,
+                marginBottom: 5,
+                fontSize: 11,
               }}
             >
-              <strong style={{ color: "#a78bfa" }}>
+              <strong style={{ color: "#c084fc" }}>
                 RSI ({rsiPeriod})
               </strong>
 
-              <span style={{ color: "#ef4444", fontSize: 12 }}>
-                ━ Overbought 70
+              <span style={{ color: "#ef4444" }}>
+                Overbought 70
               </span>
 
-              <span style={{ color: "#22c55e", fontSize: 12 }}>
-                ━ Oversold 30
+              <span style={{ color: "#22c55e" }}>
+                Oversold 30
               </span>
             </div>
 
-            {displayCandles.length <= rsiPeriod ? (
-              <p style={{ color: "#94a3b8" }}>
-                برای محاسبه RSI کندل بیشتری لازم است.
-              </p>
-            ) : (
+            <div
+              style={{
+                position: "relative",
+                width: "100%",
+                height: 145,
+              }}
+            >
               <div
                 ref={rsiContainerRef}
                 style={{
                   width: "100%",
-                  height: 190,
+                  height: "100%",
                 }}
               />
-            )}
+
+              {displayCandles.length <= rsiPeriod && (
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "#94a3b8",
+                    fontSize: 12,
+                    pointerEvents: "none",
+                  }}
+                >
+                  برای محاسبه RSI کندل بیشتری لازم است.
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -939,12 +1195,13 @@ export default function ChartPage({
         <p
           style={{
             color: "#64748b",
-            marginTop: 12,
-            fontSize: 12,
+            marginTop: 10,
+            fontSize: 11,
           }}
         >
-          داده‌های نمودار از API کندل CryptoScope دریافت می‌شوند.
-          بروزرسانی خودکار هر ۱۰ ثانیه انجام می‌شود.
+          CryptoScope Market Data API
+          {" | "}
+          بروزرسانی خودکار هر ۱۰ ثانیه
         </p>
 
       </div>
