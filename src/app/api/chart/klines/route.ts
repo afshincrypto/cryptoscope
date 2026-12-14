@@ -40,13 +40,7 @@ function splitSymbol(input: string) {
   const cleaned = input.toUpperCase().replace(/[-_/]/g, "");
 
   const quotes = [
-    "USDT",
-    "USDC",
-    "BUSD",
-    "BTC",
-    "ETH",
-    "EUR",
-    "USD",
+    "USDT", "USDC", "BUSD", "BTC", "ETH", "EUR", "USD",
   ];
 
   const quote = quotes.find((q) => cleaned.endsWith(q));
@@ -90,26 +84,13 @@ function symbolFor(
   }
 }
 
-// ==================================
-// TIMEFRAME CONVERTERS
-// ==================================
-
 function okxInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1m",
-    "3m": "3m",
-    "5m": "5m",
-    "15m": "15m",
-    "30m": "30m",
-    "1h": "1H",
-    "2h": "2H",
-    "4h": "4H",
-    "6h": "6H",
-    "12h": "12H",
-    "1d": "1D",
-    "3d": "3D",
-    "1w": "1W",
-    "1M": "1M",
+    "1m": "1m", "3m": "3m", "5m": "5m",
+    "15m": "15m", "30m": "30m",
+    "1h": "1H", "2h": "2H", "4h": "4H",
+    "6h": "6H", "12h": "12H",
+    "1d": "1D", "3d": "3D", "1w": "1W", "1M": "1M",
   };
 
   return map[interval] || "1m";
@@ -117,25 +98,15 @@ function okxInterval(interval: string) {
 
 function bybitInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1",
-    "3m": "3",
-    "5m": "5",
-    "15m": "15",
-    "30m": "30",
-    "1h": "60",
-    "2h": "120",
-    "4h": "240",
-    "6h": "360",
-    "12h": "720",
-    "1d": "D",
-    "1w": "W",
-    "1M": "M",
+    "1m": "1", "3m": "3", "5m": "5",
+    "15m": "15", "30m": "30",
+    "1h": "60", "2h": "120", "4h": "240",
+    "6h": "360", "12h": "720",
+    "1d": "D", "1w": "W", "1M": "M",
   };
 
   if (interval === "3d") {
-    throw new Error(
-      "Bybit does not support native 3-day candles."
-    );
+    throw new Error("Bybit does not support native 3-day candles.");
   }
 
   const result = map[interval];
@@ -149,18 +120,10 @@ function bybitInterval(interval: string) {
 
 function kucoinSpotInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1min",
-    "5m": "5min",
-    "15m": "15min",
-    "30m": "30min",
-    "1h": "1hour",
-    "2h": "2hour",
-    "4h": "4hour",
-    "6h": "6hour",
-    "8h": "8hour",
-    "12h": "12hour",
-    "1d": "1day",
-    "1w": "1week",
+    "1m": "1min", "5m": "5min", "15m": "15min",
+    "30m": "30min", "1h": "1hour", "2h": "2hour",
+    "4h": "4hour", "6h": "6hour", "8h": "8hour",
+    "12h": "12hour", "1d": "1day", "1w": "1week",
   };
 
   const result = map[interval];
@@ -174,25 +137,15 @@ function kucoinSpotInterval(interval: string) {
 
 function kucoinFuturesInterval(interval: string) {
   const map: Record<string, number> = {
-    "1m": 1,
-    "5m": 5,
-    "15m": 15,
-    "30m": 30,
-    "1h": 60,
-    "2h": 120,
-    "4h": 240,
-    "8h": 480,
-    "12h": 720,
-    "1d": 1440,
-    "1w": 10080,
+    "1m": 1, "5m": 5, "15m": 15, "30m": 30,
+    "1h": 60, "2h": 120, "4h": 240,
+    "8h": 480, "12h": 720, "1d": 1440, "1w": 10080,
   };
 
   const result = map[interval];
 
   if (!result) {
-    throw new Error(
-      `Unsupported KuCoin Futures interval: ${interval}`
-    );
+    throw new Error(`Unsupported KuCoin Futures interval: ${interval}`);
   }
 
   return result;
@@ -200,19 +153,11 @@ function kucoinFuturesInterval(interval: string) {
 
 function bitgetSpotInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1min",
-    "3m": "3min",
-    "5m": "5min",
-    "15m": "15min",
-    "30m": "30min",
-    "1h": "1hour",
-    "4h": "4hour",
-    "6h": "6hour",
-    "12h": "12hour",
-    "1d": "1day",
-    "3d": "3day",
-    "1w": "1week",
-    "1M": "1M",
+    "1m": "1min", "3m": "3min", "5m": "5min",
+    "15m": "15min", "30m": "30min",
+    "1h": "1hour", "4h": "4hour", "6h": "6hour",
+    "12h": "12hour", "1d": "1day", "3d": "3day",
+    "1w": "1week", "1M": "1M",
   };
 
   const result = map[interval];
@@ -226,19 +171,11 @@ function bitgetSpotInterval(interval: string) {
 
 function bitgetFuturesInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1m",
-    "3m": "3m",
-    "5m": "5m",
-    "15m": "15m",
-    "30m": "30m",
-    "1h": "1H",
-    "4h": "4H",
-    "6h": "6H",
-    "12h": "12H",
-    "1d": "1D",
-    "3d": "3D",
-    "1w": "1W",
-    "1M": "1M",
+    "1m": "1m", "3m": "3m", "5m": "5m",
+    "15m": "15m", "30m": "30m",
+    "1h": "1H", "4h": "4H", "6h": "6H",
+    "12h": "12H", "1d": "1D", "3d": "3D",
+    "1w": "1W", "1M": "1M",
   };
 
   const result = map[interval];
@@ -252,15 +189,9 @@ function bitgetFuturesInterval(interval: string) {
 
 function gateInterval(interval: string) {
   const map: Record<string, string> = {
-    "1m": "1m",
-    "5m": "5m",
-    "15m": "15m",
-    "30m": "30m",
-    "1h": "1h",
-    "4h": "4h",
-    "8h": "8h",
-    "1d": "1d",
-    "1w": "7d",
+    "1m": "1m", "5m": "5m", "15m": "15m",
+    "30m": "30m", "1h": "1h", "4h": "4h",
+    "8h": "8h", "1d": "1d", "1w": "7d",
   };
 
   const result = map[interval];
@@ -272,37 +203,29 @@ function gateInterval(interval: string) {
   return result;
 }
 
-// ==================================
-// HTTP
-// ==================================
-
 async function getJson(url: string) {
   const response = await fetch(url, {
     cache: "no-store",
     signal: AbortSignal.timeout(15000),
-    headers: {
-      Accept: "application/json",
-    },
+    headers: { Accept: "application/json" },
   });
 
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
     throw new Error(
-      `Exchange HTTP error: ${response.status}`
+      `Exchange HTTP error: ${response.status}${body ? ` - ${body.slice(0, 250)}` : ""}`
     );
   }
 
   return response.json();
 }
 
-// ==================================
-// NORMALIZE CANDLES
-// ==================================
-
 function normalize(
   rows: unknown[],
   format:
     | "standard"
     | "gate"
+    | "gate-futures"
     | "kucoin-spot"
     | "kucoin-futures"
 ): Candle[] {
@@ -315,7 +238,16 @@ function normalize(
       let close = 0;
       let volume = 0;
 
-      if (format === "gate") {
+      if (format === "gate-futures") {
+        // Gate Futures response format: object fields.
+        time = number(item.t);
+        open = number(item.o);
+        high = number(item.h);
+        low = number(item.l);
+        close = number(item.c);
+        volume = number(item.v);
+      } else if (format === "gate") {
+        // Gate Spot response format: array.
         time = number(item[0]);
         volume = number(item[1]);
         close = number(item[2]);
@@ -345,34 +277,21 @@ function normalize(
         volume = number(item[5]);
       }
 
-      // Convert milliseconds to seconds.
       if (time > 100000000000) {
         time = Math.floor(time / 1000);
       }
 
-      return {
-        time,
-        open,
-        high,
-        low,
-        close,
-        volume,
-      };
+      return { time, open, high, low, close, volume };
     })
-    .filter(
-      (c) =>
-        c.time > 0 &&
-        c.open > 0 &&
-        c.high > 0 &&
-        c.low > 0 &&
-        c.close > 0
+    .filter((c) =>
+      c.time > 0 &&
+      c.open > 0 &&
+      c.high > 0 &&
+      c.low > 0 &&
+      c.close > 0
     )
     .sort((a, b) => a.time - b.time);
 }
-
-// ==================================
-// BINANCE
-// ==================================
 
 async function getBinance(
   symbol: string,
@@ -391,20 +310,11 @@ async function getBinance(
       : "/api/v3/klines";
 
   const url =
-    `${host}${path}` +
-    `?symbol=${encodeURIComponent(symbol)}` +
-    `&interval=${encodeURIComponent(interval)}` +
-    `&limit=${limit}`;
+    `${host}${path}?symbol=${encodeURIComponent(symbol)}` +
+    `&interval=${encodeURIComponent(interval)}&limit=${limit}`;
 
-  return normalize(
-    await getJson(url),
-    "standard"
-  );
+  return normalize(await getJson(url), "standard");
 }
-
-// ==================================
-// OKX
-// ==================================
 
 async function getOKX(
   symbol: string,
@@ -426,18 +336,13 @@ async function getOKX(
   return normalize(json.data || [], "standard");
 }
 
-// ==================================
-// BYBIT
-// ==================================
-
 async function getBybit(
   symbol: string,
   interval: string,
   limit: number,
   marketType: MarketType
 ): Promise<Candle[]> {
-  const category =
-    marketType === "futures" ? "linear" : "spot";
+  const category = marketType === "futures" ? "linear" : "spot";
 
   const url =
     "https://api.bybit.com/v5/market/kline" +
@@ -449,20 +354,11 @@ async function getBybit(
   const json = await getJson(url);
 
   if (json.retCode !== 0) {
-    throw new Error(
-      json.retMsg || "Bybit candle request failed"
-    );
+    throw new Error(json.retMsg || "Bybit candle request failed");
   }
 
-  return normalize(
-    json.result?.list || [],
-    "standard"
-  );
+  return normalize(json.result?.list || [], "standard");
 }
-
-// ==================================
-// KUCOIN SPOT + FUTURES
-// ==================================
 
 async function getKucoin(
   symbol: string,
@@ -474,9 +370,7 @@ async function getKucoin(
 
   if (marketType === "futures") {
     const granularity = kucoinFuturesInterval(interval);
-
-    const startAt =
-      endAt - granularity * 60 * 1000 * limit;
+    const startAt = endAt - granularity * 60 * 1000 * limit;
 
     const url =
       "https://api-futures.kucoin.com/api/v1/kline/query" +
@@ -488,43 +382,26 @@ async function getKucoin(
     const json = await getJson(url);
 
     if (json.code !== "200000") {
-      throw new Error(
-        json.msg || "KuCoin Futures request failed"
-      );
+      throw new Error(json.msg || "KuCoin Futures request failed");
     }
 
-    return normalize(
-      json.data || [],
-      "kucoin-futures"
-    );
+    return normalize(json.data || [], "kucoin-futures");
   }
 
   const seconds: Record<string, number> = {
-    "1m": 60,
-    "5m": 300,
-    "15m": 900,
-    "30m": 1800,
-    "1h": 3600,
-    "2h": 7200,
-    "4h": 14400,
-    "6h": 21600,
-    "8h": 28800,
-    "12h": 43200,
-    "1d": 86400,
-    "1w": 604800,
+    "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+    "1h": 3600, "2h": 7200, "4h": 14400,
+    "6h": 21600, "8h": 28800, "12h": 43200,
+    "1d": 86400, "1w": 604800,
   };
 
   const intervalSeconds = seconds[interval];
 
   if (!intervalSeconds) {
-    throw new Error(
-      `Unsupported KuCoin Spot interval: ${interval}`
-    );
+    throw new Error(`Unsupported KuCoin Spot interval: ${interval}`);
   }
 
-  const startAt =
-    Math.floor(endAt / 1000) -
-    intervalSeconds * limit;
+  const startAt = Math.floor(endAt / 1000) - intervalSeconds * limit;
 
   const url =
     "https://api.kucoin.com/api/v1/market/candles" +
@@ -536,20 +413,11 @@ async function getKucoin(
   const json = await getJson(url);
 
   if (json.code !== "200000") {
-    throw new Error(
-      json.msg || "KuCoin Spot request failed"
-    );
+    throw new Error(json.msg || "KuCoin Spot request failed");
   }
 
-  return normalize(
-    json.data || [],
-    "kucoin-spot"
-  );
+  return normalize(json.data || [], "kucoin-spot");
 }
-
-// ==================================
-// GATE.IO
-// ==================================
 
 async function getGate(
   symbol: string,
@@ -563,24 +431,20 @@ async function getGate(
       : "https://api.gateio.ws/api/v4/spot/candlesticks";
 
   const parameter =
-    marketType === "futures"
-      ? "contract"
-      : "currency_pair";
+    marketType === "futures" ? "contract" : "currency_pair";
 
   const url =
     `${endpoint}?${parameter}=${encodeURIComponent(symbol)}` +
     `&interval=${encodeURIComponent(gateInterval(interval))}` +
     `&limit=${limit}`;
 
+  const rows = await getJson(url);
+
   return normalize(
-    await getJson(url),
-    "gate"
+    Array.isArray(rows) ? rows : [],
+    marketType === "futures" ? "gate-futures" : "gate"
   );
 }
-
-// ==================================
-// BITGET SPOT + FUTURES
-// ==================================
 
 async function getBitget(
   symbol: string,
@@ -591,12 +455,10 @@ async function getBitget(
   let url: string;
 
   if (marketType === "futures") {
-    const granularity = bitgetFuturesInterval(interval);
-
     const params = new URLSearchParams({
       symbol,
       productType: "USDT-FUTURES",
-      granularity,
+      granularity: bitgetFuturesInterval(interval),
       limit: String(limit),
     });
 
@@ -618,42 +480,25 @@ async function getBitget(
   const json = await getJson(url);
 
   if (json.code !== "00000") {
-    throw new Error(
-      json.msg || "Bitget candle request failed"
-    );
+    throw new Error(json.msg || "Bitget candle request failed");
   }
 
-  return normalize(
-    json.data || [],
-    "standard"
-  );
+  return normalize(json.data || [], "standard");
 }
-
-// ==================================
-// MAIN API HANDLER
-// ==================================
 
 export async function GET(request: NextRequest) {
   try {
     const params = request.nextUrl.searchParams;
 
-    const exchange = (
-      params.get("exchange") || "binance"
-    ).toLowerCase();
-
-    const rawSymbol = (
-      params.get("symbol") || "BTCUSDT"
-    ).toUpperCase();
-
+    const exchange = (params.get("exchange") || "binance").toLowerCase();
+    const rawSymbol = (params.get("symbol") || "BTCUSDT").toUpperCase();
     const interval = params.get("interval") || "1m";
 
     const marketType = (
       params.get("marketType") || "spot"
     ).toLowerCase() as MarketType;
 
-    const requestedLimit = Number(
-      params.get("limit") || 500
-    );
+    const requestedLimit = Number(params.get("limit") || 500);
 
     if (!EXCHANGES.includes(exchange)) {
       return NextResponse.json(
@@ -677,10 +522,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (
-      marketType !== "spot" &&
-      marketType !== "futures"
-    ) {
+    if (marketType !== "spot" && marketType !== "futures") {
       return NextResponse.json(
         {
           success: false,
@@ -705,67 +547,34 @@ export async function GET(request: NextRequest) {
 
     const limit = Math.min(1000, requestedLimit);
 
-    const symbol = symbolFor(
-      exchange,
-      rawSymbol,
-      marketType
-    );
+    const symbol = symbolFor(exchange, rawSymbol, marketType);
 
     let candles: Candle[];
 
     switch (exchange) {
       case "binance":
-        candles = await getBinance(
-          symbol,
-          interval,
-          limit,
-          marketType
-        );
+        candles = await getBinance(symbol, interval, limit, marketType);
         break;
 
       case "okx":
-        candles = await getOKX(
-          symbol,
-          interval,
-          limit
-        );
+        candles = await getOKX(symbol, interval, limit);
         break;
 
       case "bybit":
-        candles = await getBybit(
-          symbol,
-          interval,
-          limit,
-          marketType
-        );
+        candles = await getBybit(symbol, interval, limit, marketType);
         break;
 
       case "kucoin":
-        candles = await getKucoin(
-          symbol,
-          interval,
-          limit,
-          marketType
-        );
+        candles = await getKucoin(symbol, interval, limit, marketType);
         break;
 
       case "gate":
       case "gateio":
-        candles = await getGate(
-          symbol,
-          interval,
-          limit,
-          marketType
-        );
+        candles = await getGate(symbol, interval, limit, marketType);
         break;
 
       case "bitget":
-        candles = await getBitget(
-          symbol,
-          interval,
-          limit,
-          marketType
-        );
+        candles = await getBitget(symbol, interval, limit, marketType);
         break;
 
       default:
