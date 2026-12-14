@@ -15,6 +15,7 @@ import {
   createChart,
   CandlestickSeries,
   HistogramSeries,
+  LineSeries,
   ColorType,
 } from "lightweight-charts";
 
@@ -47,29 +48,79 @@ const INTERVALS = [
   "1w",
 ];
 
+const EMA_PERIODS = [9, 20, 50, 100];
+
+function calculateEMA(
+  candles: Candle[],
+  period: number
+) {
+  if (candles.length < period) return [];
+
+  const multiplier = 2 / (period + 1);
+
+  const firstAverage =
+    candles
+      .slice(0, period)
+      .reduce((sum, candle) => sum + candle.close, 0) /
+    period;
+
+  let previousEMA = firstAverage;
+
+  const result = [
+    {
+      time: Math.floor(candles[period - 1].time) as any,
+      value: previousEMA,
+    },
+  ];
+
+  for (let i = period; i < candles.length; i++) {
+    previousEMA =
+      candles[i].close * multiplier +
+      previousEMA * (1 - multiplier);
+
+    result.push({
+      time: Math.floor(candles[i].time) as any,
+      value: previousEMA,
+    });
+  }
+
+  return result;
+}
+
 export default function ChartPage({
   params,
 }: {
   params: { symbol: string };
 }) {
-  const symbol = decodeURIComponent(params.symbol).toUpperCase();
+  const symbol = decodeURIComponent(
+    params.symbol
+  ).toUpperCase();
 
   const chartContainer = useRef<HTMLDivElement>(null);
+
   const chartRef = useRef<any>(null);
   const candleSeriesRef = useRef<any>(null);
   const volumeSeriesRef = useRef<any>(null);
+  const emaSeriesRef = useRef<any>(null);
+
+  const lastViewKeyRef = useRef("");
 
   const [exchange, setExchange] = useState("binance");
   const [marketType, setMarketType] = useState("spot");
   const [interval, setInterval] = useState("1m");
 
   const [candles, setCandles] = useState<Candle[]>([]);
-  const [chartType, setChartType] = useState<"candles" | "heikin">("candles");
+
+  const [chartType, setChartType] = useState<
+    "candles" | "heikin"
+  >("candles");
+
+  const [showEMA, setShowEMA] = useState(false);
+  const [emaPeriod, setEmaPeriod] = useState(20);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // محاسبه کندل‌های Heikin Ashi
   const displayCandles = useMemo(() => {
     if (chartType === "candles") return candles;
 
@@ -101,7 +152,6 @@ export default function ChartPage({
     });
   }, [candles, chartType]);
 
-  // دریافت اطلاعات کندل‌ها
   const loadCandles = useCallback(async () => {
     try {
       setLoading(true);
@@ -137,8 +187,6 @@ export default function ChartPage({
 
       setCandles(result.candles);
     } catch (err) {
-      setCandles([]);
-
       setError(
         err instanceof Error
           ? err.message
@@ -149,7 +197,7 @@ export default function ChartPage({
     }
   }, [exchange, symbol, marketType, interval]);
 
-  // بروزرسانی خودکار
+  // دریافت اولیه و بروزرسانی خودکار
   useEffect(() => {
     loadCandles();
 
@@ -225,15 +273,29 @@ export default function ChartPage({
       },
     });
 
+    const emaSeries = chart.addSeries(
+      LineSeries,
+      {
+        color: "#facc15",
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: true,
+      }
+    );
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
+    emaSeriesRef.current = emaSeries;
 
     return () => {
       chart.remove();
+
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      emaSeriesRef.current = null;
     };
   }, []);
 
@@ -244,7 +306,6 @@ export default function ChartPage({
     const chart = chartRef.current;
 
     if (!candleSeries || !volumeSeries || !chart) return;
-
     if (displayCandles.length === 0) return;
 
     const sorted = [...displayCandles].sort(
@@ -271,8 +332,42 @@ export default function ChartPage({
     candleSeries.setData(candleData);
     volumeSeries.setData(volumeData);
 
-    chart.timeScale().fitContent();
-  }, [displayCandles]);
+    // فقط هنگام تغییر نماد یا بازار یا تایم‌فریم
+    // محدوده نمودار تنظیم می‌شود.
+    const viewKey =
+      `${exchange}:${symbol}:${marketType}:${interval}:${chartType}`;
+
+    if (lastViewKeyRef.current !== viewKey) {
+      chart.timeScale().fitContent();
+      lastViewKeyRef.current = viewKey;
+    }
+  }, [
+    displayCandles,
+    exchange,
+    symbol,
+    marketType,
+    interval,
+    chartType,
+  ]);
+
+  // محاسبه و نمایش EMA
+  useEffect(() => {
+    const emaSeries = emaSeriesRef.current;
+
+    if (!emaSeries) return;
+
+    if (!showEMA) {
+      emaSeries.setData([]);
+      return;
+    }
+
+    const emaData = calculateEMA(
+      displayCandles,
+      emaPeriod
+    );
+
+    emaSeries.setData(emaData);
+  }, [displayCandles, showEMA, emaPeriod]);
 
   const last = candles[candles.length - 1];
 
@@ -330,7 +425,6 @@ export default function ChartPage({
             marginBottom: 16,
           }}
         >
-
           <button
             onClick={() => setChartType("candles")}
             style={{
@@ -400,6 +494,61 @@ export default function ChartPage({
           >
             بروزرسانی
           </button>
+        </section>
+
+        {/* بخش اندیکاتورها */}
+        <section
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            padding: 14,
+            marginBottom: 16,
+            border: "1px solid #263449",
+            borderRadius: 10,
+            background: "#101a2b",
+          }}
+        >
+          <strong style={{ color: "#facc15" }}>
+            Indicators
+          </strong>
+
+          <button
+            onClick={() => setShowEMA(!showEMA)}
+            style={{
+              ...controlStyle,
+              background: showEMA ? "#854d0e" : "#172033",
+              borderColor: showEMA ? "#facc15" : "#334155",
+            }}
+          >
+            {showEMA ? "✓ EMA روشن" : "EMA خاموش"}
+          </button>
+
+          <select
+            value={emaPeriod}
+            onChange={(e) =>
+              setEmaPeriod(Number(e.target.value))
+            }
+            style={controlStyle}
+          >
+            {EMA_PERIODS.map((period) => (
+              <option key={period} value={period}>
+                EMA {period}
+              </option>
+            ))}
+          </select>
+
+          {showEMA && (
+            <span
+              style={{
+                color: "#facc15",
+                fontSize: 13,
+              }}
+            >
+              ● EMA {emaPeriod}
+            </span>
+          )}
         </section>
 
         {loading && (
