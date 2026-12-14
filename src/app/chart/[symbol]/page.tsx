@@ -8,8 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-
 import type { CSSProperties } from "react";
+import { useRouter } from "next/navigation";
 
 import {
   createChart,
@@ -18,6 +18,10 @@ import {
   LineSeries,
   ColorType,
 } from "lightweight-charts";
+
+// ========================================
+// TYPES
+// ========================================
 
 type Candle = {
   time: number;
@@ -37,6 +41,15 @@ type IndicatorLine = {
   name: string;
   color: string;
   data: Point[];
+};
+
+type MarketCoin = {
+  symbol: string;
+  name: string;
+  price: number;
+  change24h: number;
+  quoteVolume: number;
+  source: string;
 };
 
 type MAKey = "high" | "low" | "ma55" | "ma99" | "ma200";
@@ -108,8 +121,49 @@ const panelStyle: CSSProperties = {
 const timeValue = (time: number) => Math.floor(time) as any;
 
 // ========================================
-// DATA VALIDATION
+// MARKET HELPERS
 // ========================================
+
+function getArray(value: any): any[] {
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.data)) return value.data;
+  if (Array.isArray(value?.coins)) return value.coins;
+  return [];
+}
+
+function toNumber(value: any): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function normalizeCoin(obj: any): MarketCoin {
+  const symbol = String(obj.symbol ?? obj.id ?? "UNKNOWN");
+
+  return {
+    symbol,
+    name: String(obj.name ?? symbol),
+    price: toNumber(obj.price ?? obj.lastPrice),
+    change24h: toNumber(obj.change24h ?? obj.priceChangePercent),
+    quoteVolume: toNumber(obj.quoteVolume ?? obj.volume),
+    source: String(obj.exchange ?? obj.source ?? "Unknown"),
+  };
+}
+
+// تبدیل نمادهای BTC/USDT یا BTC-USDT به BTCUSDT
+function toChartSymbol(value: string): string {
+  return String(value || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\/\-_:\s]/g, "");
+}
+
+function formatPrice(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: value < 1 ? 8 : 4,
+  }).format(value);
+}
 
 function normalizeCandles(data: unknown): Candle[] {
   if (!Array.isArray(data)) return [];
@@ -138,14 +192,7 @@ function normalizeCandles(data: unknown): Candle[] {
         return null;
       }
 
-      return {
-        time,
-        open,
-        high,
-        low,
-        close,
-        volume,
-      };
+      return { time, open, high, low, close, volume };
     })
     .filter((candle): candle is Candle => candle !== null)
     .sort((a, b) => a.time - b.time)
@@ -171,9 +218,7 @@ function calculateSMA(
   for (let i = 0; i < candles.length; i++) {
     sum += candles[i][field];
 
-    if (i >= period) {
-      sum -= candles[i - period][field];
-    }
+    if (i >= period) sum -= candles[i - period][field];
 
     if (i >= period - 1) {
       result.push({
@@ -186,15 +231,11 @@ function calculateSMA(
   return result;
 }
 
-function calculateEMA(
-  candles: Candle[],
-  period: number
-): Point[] {
+function calculateEMA(candles: Candle[], period: number): Point[] {
   if (period < 1 || candles.length < period) return [];
 
   const result: Point[] = [];
   const multiplier = 2 / (period + 1);
-
   let previous = 0;
 
   for (let i = 0; i < candles.length; i++) {
@@ -206,15 +247,12 @@ function calculateEMA(
         .reduce((sum, candle) => sum + candle.close, 0);
 
       previous = first / period;
-
       result.push({
         time: timeValue(candles[i].time),
         value: previous,
       });
     } else if (i >= period) {
-      previous =
-        (price - previous) * multiplier + previous;
-
+      previous = (price - previous) * multiplier + previous;
       result.push({
         time: timeValue(candles[i].time),
         value: previous,
@@ -225,10 +263,7 @@ function calculateEMA(
   return result;
 }
 
-function calculateRSI(
-  candles: Candle[],
-  period: number
-): Point[] {
+function calculateRSI(candles: Candle[], period: number): Point[] {
   if (period < 1 || candles.length <= period) return [];
 
   let gains = 0;
@@ -236,7 +271,6 @@ function calculateRSI(
 
   for (let i = 1; i <= period; i++) {
     const change = candles[i].close - candles[i - 1].close;
-
     gains += Math.max(change, 0);
     losses += Math.max(-change, 0);
   }
@@ -247,27 +281,22 @@ function calculateRSI(
   const getRSI = () => {
     if (avgGain === 0 && avgLoss === 0) return 50;
     if (avgLoss === 0) return 100;
-
     return 100 - 100 / (1 + avgGain / avgLoss);
   };
 
-  const result: Point[] = [
-    {
-      time: timeValue(candles[period].time),
-      value: getRSI(),
-    },
-  ];
+  const result: Point[] = [{
+    time: timeValue(candles[period].time),
+    value: getRSI(),
+  }];
 
   for (let i = period + 1; i < candles.length; i++) {
     const change = candles[i].close - candles[i - 1].close;
 
     avgGain =
-      (avgGain * (period - 1) + Math.max(change, 0)) /
-      period;
+      (avgGain * (period - 1) + Math.max(change, 0)) / period;
 
     avgLoss =
-      (avgLoss * (period - 1) + Math.max(-change, 0)) /
-      period;
+      (avgLoss * (period - 1) + Math.max(-change, 0)) / period;
 
     result.push({
       time: timeValue(candles[i].time),
@@ -297,8 +326,7 @@ function calculateBollinger(
       .map((c) => c.close);
 
     const average =
-      values.reduce((sum, value) => sum + value, 0) /
-      period;
+      values.reduce((sum, value) => sum + value, 0) / period;
 
     const variance =
       values.reduce(
@@ -309,20 +337,9 @@ function calculateBollinger(
     const deviation = Math.sqrt(variance);
     const time = timeValue(candles[i].time);
 
-    upper.push({
-      time,
-      value: average + multiplier * deviation,
-    });
-
-    middle.push({
-      time,
-      value: average,
-    });
-
-    lower.push({
-      time,
-      value: average - multiplier * deviation,
-    });
+    upper.push({ time, value: average + multiplier * deviation });
+    middle.push({ time, value: average });
+    lower.push({ time, value: average - multiplier * deviation });
   }
 
   return { upper, middle, lower };
@@ -341,10 +358,7 @@ function calculateVWAP(candles: Candle[]): Point[] {
 
     return {
       time: timeValue(candle.time),
-      value:
-        totalVolume > 0
-          ? totalPV / totalVolume
-          : typical,
+      value: totalVolume > 0 ? totalPV / totalVolume : typical,
     };
   });
 }
@@ -358,11 +372,7 @@ function calculateIchimoku(candles: Candle[]) {
   const midpoint = (index: number, period: number) => {
     if (index < period - 1) return null;
 
-    const section = candles.slice(
-      index - period + 1,
-      index + 1
-    );
-
+    const section = candles.slice(index - period + 1, index + 1);
     const highest = Math.max(...section.map((c) => c.high));
     const lowest = Math.min(...section.map((c) => c.low));
 
@@ -371,32 +381,18 @@ function calculateIchimoku(candles: Candle[]) {
 
   for (let i = 0; i < candles.length; i++) {
     const time = timeValue(candles[i].time);
-
     const tenkan = midpoint(i, 9);
     const kijun = midpoint(i, 26);
     const senkouB = midpoint(i, 52);
 
-    if (tenkan !== null) {
-      conversion.push({ time, value: tenkan });
-    }
-
-    if (kijun !== null) {
-      base.push({ time, value: kijun });
-    }
+    if (tenkan !== null) conversion.push({ time, value: tenkan });
+    if (kijun !== null) base.push({ time, value: kijun });
 
     if (tenkan !== null && kijun !== null) {
-      spanA.push({
-        time,
-        value: (tenkan + kijun) / 2,
-      });
+      spanA.push({ time, value: (tenkan + kijun) / 2 });
     }
 
-    if (senkouB !== null) {
-      spanB.push({
-        time,
-        value: senkouB,
-      });
-    }
+    if (senkouB !== null) spanB.push({ time, value: senkouB });
   }
 
   return { conversion, base, spanA, spanB };
@@ -412,12 +408,10 @@ function calculateMACD(
   const slowEMA = calculateEMA(candles, slow);
 
   const slowMap = new Map<number, number>(
-    slowEMA.map(
-      (point): [number, number] => [
-        point.time,
-        point.value,
-      ]
-    )
+    slowEMA.map((point): [number, number] => [
+      point.time,
+      point.value,
+    ])
   );
 
   const macd: Point[] = fastEMA
@@ -441,18 +435,12 @@ function calculateMACD(
             .reduce((sum, point) => sum + point.value, 0) /
           signalPeriod;
 
-        signal.push({
-          time: macd[i].time,
-          value: previous,
-        });
+        signal.push({ time: macd[i].time, value: previous });
       } else if (i >= signalPeriod) {
         previous =
           (macd[i].value - previous) * multiplier + previous;
 
-        signal.push({
-          time: macd[i].time,
-          value: previous,
-        });
+        signal.push({ time: macd[i].time, value: previous });
       }
     }
   }
@@ -469,11 +457,7 @@ function calculateStochasticRSI(
   const raw: Point[] = [];
 
   for (let i = stochPeriod - 1; i < rsi.length; i++) {
-    const section = rsi.slice(
-      i - stochPeriod + 1,
-      i + 1
-    );
-
+    const section = rsi.slice(i - stochPeriod + 1, i + 1);
     const values = section.map((point) => point.value);
     const lowest = Math.min(...values);
     const highest = Math.max(...values);
@@ -481,36 +465,25 @@ function calculateStochasticRSI(
     const value =
       highest === lowest
         ? 50
-        : ((rsi[i].value - lowest) / (highest - lowest)) *
-          100;
+        : ((rsi[i].value - lowest) / (highest - lowest)) * 100;
 
-    raw.push({
-      time: rsi[i].time,
-      value,
-    });
+    raw.push({ time: rsi[i].time, value });
   }
 
-  const k = raw;
   const d: Point[] = [];
 
   for (let i = 2; i < raw.length; i++) {
     d.push({
       time: raw[i].time,
       value:
-        (raw[i].value +
-          raw[i - 1].value +
-          raw[i - 2].value) /
-        3,
+        (raw[i].value + raw[i - 1].value + raw[i - 2].value) / 3,
     });
   }
 
-  return { k, d };
+  return { k: raw, d };
 }
 
-function calculateATR(
-  candles: Candle[],
-  period = 14
-): Point[] {
+function calculateATR(candles: Candle[], period = 14): Point[] {
   if (period < 1 || candles.length <= period) return [];
 
   const trueRanges: number[] = [];
@@ -532,12 +505,10 @@ function calculateATR(
     trueRanges.slice(0, period).reduce((a, b) => a + b, 0) /
     period;
 
-  const result: Point[] = [
-    {
-      time: timeValue(candles[period].time),
-      value: average,
-    },
-  ];
+  const result: Point[] = [{
+    time: timeValue(candles[period].time),
+    value: average,
+  }];
 
   for (let i = period; i < trueRanges.length; i++) {
     average =
@@ -566,15 +537,12 @@ function calculateOBV(candles: Candle[]): Point[] {
       }
     }
 
-    return {
-      time: timeValue(candle.time),
-      value: obv,
-    };
+    return { time: timeValue(candle.time), value: obv };
   });
 }
 
 // ========================================
-// REUSABLE INDICATOR PANEL
+// INDICATOR PANEL
 // ========================================
 
 function IndicatorPanel({
@@ -596,19 +564,14 @@ function IndicatorPanel({
       autoSize: true,
       height: 150,
       layout: {
-        background: {
-          type: ColorType.Solid,
-          color: "#0b1220",
-        },
+        background: { type: ColorType.Solid, color: "#0b1220" },
         textColor: "#cbd5e1",
       },
       grid: {
         vertLines: { color: "#1e293b" },
         horzLines: { color: "#1e293b" },
       },
-      rightPriceScale: {
-        borderColor: "#334155",
-      },
+      rightPriceScale: { borderColor: "#334155" },
       timeScale: {
         borderColor: "#334155",
         timeVisible: true,
@@ -668,9 +631,7 @@ function IndicatorPanel({
           fontSize: 11,
         }}
       >
-        <strong style={{ color: "#c084fc" }}>
-          {title}
-        </strong>
+        <strong style={{ color: "#c084fc" }}>{title}</strong>
 
         {lines.map((line) => (
           <span key={line.name} style={{ color: line.color }}>
@@ -679,13 +640,7 @@ function IndicatorPanel({
         ))}
       </div>
 
-      <div
-        ref={containerRef}
-        style={{
-          width: "100%",
-          height: 150,
-        }}
-      />
+      <div ref={containerRef} style={{ width: "100%", height: 150 }} />
     </section>
   );
 }
@@ -699,6 +654,7 @@ export default function ChartPage({
 }: {
   params: { symbol: string };
 }) {
+  const router = useRouter();
   const symbol = decodeURIComponent(params.symbol).toUpperCase();
 
   const chartContainer = useRef<HTMLDivElement>(null);
@@ -713,12 +669,17 @@ export default function ChartPage({
   const [interval, setInterval] = useState("1m");
 
   const [candles, setCandles] = useState<Candle[]>([]);
-  const [chartType, setChartType] = useState<"candles" | "heikin">(
-    "candles"
-  );
+  const [chartType, setChartType] = useState<"candles" | "heikin">("candles");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  // MARKET SYMBOL SELECTOR
+  const [marketCoins, setMarketCoins] = useState<MarketCoin[]>([]);
+  const [marketSearch, setMarketSearch] = useState("");
+  const [marketLoading, setMarketLoading] = useState(true);
+  const [marketError, setMarketError] = useState("");
+  const [showMarketList, setShowMarketList] = useState(false);
 
   const [maEnabled, setMaEnabled] = useState<Record<MAKey, boolean>>({
     high: true,
@@ -758,6 +719,80 @@ export default function ChartPage({
   const [atrPeriod, setAtrPeriod] = useState(14);
 
   // ========================================
+  // LOAD MARKET SYMBOLS
+  // ========================================
+
+  const loadMarketCoins = useCallback(async () => {
+    try {
+      setMarketError("");
+
+      const response = await fetch("/api/exchanges", {
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        throw new Error("دریافت فهرست ارزها ناموفق بود.");
+      }
+
+      const data = await response.json();
+      const result = getArray(data)
+        .map(normalizeCoin)
+        .filter((coin) => coin.symbol && coin.symbol !== "UNKNOWN");
+
+      setMarketCoins(result);
+    } catch (err) {
+      setMarketError(
+        err instanceof Error
+          ? err.message
+          : "خطا در دریافت فهرست ارزها"
+      );
+    } finally {
+      setMarketLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMarketCoins();
+
+    const timer = window.setInterval(loadMarketCoins, 30000);
+
+    return () => window.clearInterval(timer);
+  }, [loadMarketCoins]);
+
+  const filteredMarketCoins = useMemo(() => {
+    const query = marketSearch.trim().toLowerCase();
+
+    let result = [...marketCoins];
+
+    if (query) {
+      result = result.filter(
+        (coin) =>
+          coin.symbol.toLowerCase().includes(query) ||
+          coin.name.toLowerCase().includes(query) ||
+          coin.source.toLowerCase().includes(query)
+      );
+    }
+
+    return result.sort((a, b) => b.quoteVolume - a.quoteVolume);
+  }, [marketCoins, marketSearch]);
+
+  const selectMarketCoin = (coin: MarketCoin) => {
+    const nextSymbol = toChartSymbol(coin.symbol);
+    const nextExchange = coin.source.toLowerCase();
+
+    if (!nextSymbol) return;
+
+    if (EXCHANGES.includes(nextExchange)) {
+      setExchange(nextExchange);
+    }
+
+    setMarketSearch("");
+    setShowMarketList(false);
+
+    router.push(`/chart/${encodeURIComponent(nextSymbol)}`);
+  };
+
+  // ========================================
   // HEIKIN ASHI
   // ========================================
 
@@ -769,28 +804,15 @@ export default function ChartPage({
 
     return candles.map((candle, index) => {
       const haClose =
-        (candle.open +
-          candle.high +
-          candle.low +
-          candle.close) /
-        4;
+        (candle.open + candle.high + candle.low + candle.close) / 4;
 
       const haOpen =
         index === 0
           ? (candle.open + candle.close) / 2
           : (previousOpen + previousClose) / 2;
 
-      const haHigh = Math.max(
-        candle.high,
-        haOpen,
-        haClose
-      );
-
-      const haLow = Math.min(
-        candle.low,
-        haOpen,
-        haClose
-      );
+      const haHigh = Math.max(candle.high, haOpen, haClose);
+      const haLow = Math.min(candle.low, haOpen, haClose);
 
       previousOpen = haOpen;
       previousClose = haClose;
@@ -806,7 +828,7 @@ export default function ChartPage({
   }, [candles, chartType]);
 
   // ========================================
-  // LOAD DATA
+  // LOAD CANDLE DATA
   // ========================================
 
   const loadCandles = useCallback(async () => {
@@ -881,14 +903,7 @@ export default function ChartPage({
     );
 
     const ichimoku = calculateIchimoku(data);
-
-    const macd = calculateMACD(
-      data,
-      macdFast,
-      macdSlow,
-      macdSignal
-    );
-
+    const macd = calculateMACD(data, macdFast, macdSlow, macdSignal);
     const stoch = calculateStochasticRSI(data);
 
     return {
@@ -925,19 +940,14 @@ export default function ChartPage({
     const chart = createChart(container, {
       autoSize: true,
       layout: {
-        background: {
-          type: ColorType.Solid,
-          color: "#0b1220",
-        },
+        background: { type: ColorType.Solid, color: "#0b1220" },
         textColor: "#cbd5e1",
       },
       grid: {
         vertLines: { color: "#1e293b" },
         horzLines: { color: "#1e293b" },
       },
-      rightPriceScale: {
-        borderColor: "#334155",
-      },
+      rightPriceScale: { borderColor: "#334155" },
       timeScale: {
         borderColor: "#334155",
         timeVisible: true,
@@ -968,10 +978,7 @@ export default function ChartPage({
     });
 
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: {
-        top: 0.84,
-        bottom: 0,
-      },
+      scaleMargins: { top: 0.84, bottom: 0 },
     });
 
     const overlayConfig = [
@@ -1011,7 +1018,6 @@ export default function ChartPage({
 
     return () => {
       chart.remove();
-
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
@@ -1032,9 +1038,7 @@ export default function ChartPage({
     if (!chart || !candleSeries || !volumeSeries) return;
     if (!displayCandles.length) return;
 
-    const sorted = [...displayCandles].sort(
-      (a, b) => a.time - b.time
-    );
+    const sorted = [...displayCandles].sort((a, b) => a.time - b.time);
 
     candleSeries.setData(
       sorted.map((candle) => ({
@@ -1064,7 +1068,6 @@ export default function ChartPage({
     ) => {
       const series = overlays[key];
       if (!series) return;
-
       series.setData(visible ? data : []);
     };
 
@@ -1078,11 +1081,7 @@ export default function ChartPage({
 
       setOverlay(
         key,
-        calculateSMA(
-          sorted,
-          maPeriods[config.key],
-          config.field
-        ),
+        calculateSMA(sorted, maPeriods[config.key], config.field),
         maEnabled[config.key]
       );
     });
@@ -1165,73 +1164,47 @@ export default function ChartPage({
       {
         name: "70",
         color: "#ef4444",
-        data: data.map((point) => ({
-          time: point.time,
-          value: 70,
-        })),
+        data: data.map((point) => ({ time: point.time, value: 70 })),
       },
       {
         name: "30",
         color: "#22c55e",
-        data: data.map((point) => ({
-          time: point.time,
-          value: 30,
-        })),
+        data: data.map((point) => ({ time: point.time, value: 30 })),
       },
     ];
   }, [indicators.rsi]);
 
   const macdLines = useMemo<IndicatorLine[]>(
     () => [
-      {
-        name: "MACD",
-        color: "#38bdf8",
-        data: indicators.macd.macd,
-      },
-      {
-        name: "Signal",
-        color: "#f97316",
-        data: indicators.macd.signal,
-      },
+      { name: "MACD", color: "#38bdf8", data: indicators.macd.macd },
+      { name: "Signal", color: "#f97316", data: indicators.macd.signal },
     ],
     [indicators.macd]
   );
 
   const stochLines = useMemo<IndicatorLine[]>(
     () => [
-      {
-        name: "%K",
-        color: "#38bdf8",
-        data: indicators.stoch.k,
-      },
-      {
-        name: "%D",
-        color: "#f97316",
-        data: indicators.stoch.d,
-      },
+      { name: "%K", color: "#38bdf8", data: indicators.stoch.k },
+      { name: "%D", color: "#f97316", data: indicators.stoch.d },
     ],
     [indicators.stoch]
   );
 
   const atrLines = useMemo<IndicatorLine[]>(
-    () => [
-      {
-        name: `ATR ${atrPeriod}`,
-        color: "#facc15",
-        data: indicators.atr,
-      },
-    ],
+    () => [{
+      name: `ATR ${atrPeriod}`,
+      color: "#facc15",
+      data: indicators.atr,
+    }],
     [indicators.atr, atrPeriod]
   );
 
   const obvLines = useMemo<IndicatorLine[]>(
-    () => [
-      {
-        name: "OBV",
-        color: "#22c55e",
-        data: indicators.obv,
-      },
-    ],
+    () => [{
+      name: "OBV",
+      color: "#22c55e",
+      data: indicators.obv,
+    }],
     [indicators.obv]
   );
 
@@ -1255,7 +1228,6 @@ export default function ChartPage({
 
   const changeMAPeriod = (key: MAKey, value: string) => {
     const number = Number(value);
-
     if (!Number.isFinite(number)) return;
 
     setMaPeriods((previous) => ({
@@ -1272,20 +1244,16 @@ export default function ChartPage({
 
   return (
     <main
+      dir="rtl"
       style={{
         minHeight: "100vh",
         background: "#080e19",
         color: "#e2e8f0",
         padding: 12,
-        fontFamily: "Arial, sans-serif",
+        fontFamily: "Arial, Tahoma, sans-serif",
       }}
     >
-      <div
-        style={{
-          maxWidth: 1500,
-          margin: "0 auto",
-        }}
-      >
+      <div style={{ maxWidth: 1500, margin: "0 auto" }}>
         <header
           style={{
             display: "flex",
@@ -1297,41 +1265,199 @@ export default function ChartPage({
           }}
         >
           <div>
-            <h1 style={{ fontSize: 22, margin: 0 }}>
-              {symbol}
-            </h1>
-
-            <p
-              style={{
-                color: "#94a3b8",
-                fontSize: 12,
-                margin: "5px 0",
-              }}
-            >
+            <h1 style={{ fontSize: 22, margin: 0 }}>{symbol}</h1>
+            <p style={{ color: "#94a3b8", fontSize: 12, margin: "5px 0" }}>
               CryptoScope Professional Chart
             </p>
           </div>
 
           {last && (
-            <div style={{ textAlign: "right" }}>
+            <div style={{ textAlign: "left" }}>
               <strong style={{ fontSize: 20 }}>
                 {last.close.toLocaleString("en-US", {
                   maximumFractionDigits: 8,
                 })}
               </strong>
-
-              <p
-                style={{
-                  color: "#94a3b8",
-                  fontSize: 11,
-                  margin: 3,
-                }}
-              >
+              <p style={{ color: "#94a3b8", fontSize: 11, margin: 3 }}>
                 آخرین قیمت
               </p>
             </div>
           )}
         </header>
+
+        {/* MARKET SYMBOL SEARCH AND SELECTOR */}
+
+        <section
+          style={{
+            ...panelStyle,
+            marginBottom: 10,
+            position: "relative",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              marginBottom: 10,
+            }}
+          >
+            <strong style={{ color: "#38bdf8", fontSize: 13 }}>
+              جست‌وجو و انتخاب ارز
+            </strong>
+
+            <span style={{ color: "#94a3b8", fontSize: 11 }}>
+              {marketCoins.length.toLocaleString("en-US")} جفت‌ارز
+            </span>
+          </div>
+
+          <input
+            value={marketSearch}
+            onChange={(event) => {
+              setMarketSearch(event.target.value);
+              setShowMarketList(true);
+            }}
+            onFocus={() => setShowMarketList(true)}
+            placeholder="نام ارز، نماد یا صرافی را جست‌وجو کن..."
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              background: "#0b1220",
+              color: "#e2e8f0",
+              border: "1px solid #334155",
+              borderRadius: 8,
+              padding: "12px 14px",
+              outline: "none",
+              fontSize: 13,
+            }}
+          />
+
+          {marketError && (
+            <p style={{ color: "#f87171", fontSize: 12 }}>
+              {marketError}
+            </p>
+          )}
+
+          {marketLoading && (
+            <p style={{ color: "#93c5fd", fontSize: 12 }}>
+              در حال دریافت فهرست ارزها...
+            </p>
+          )}
+
+          {showMarketList && (
+            <div
+              style={{
+                marginTop: 8,
+                maxHeight: 300,
+                overflowY: "auto",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                background: "#0b1220",
+              }}
+            >
+              {filteredMarketCoins.slice(0, 100).map((coin, index) => (
+                <button
+                  key={`${coin.source}-${coin.symbol}-${index}`}
+                  onClick={() => selectMarketCoin(coin)}
+                  style={{
+                    width: "100%",
+                    display: "grid",
+                    gridTemplateColumns: "minmax(90px,1fr) minmax(100px,1fr) auto auto",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: "10px 12px",
+                    background: toChartSymbol(coin.symbol) === symbol
+                      ? "#12334a"
+                      : "transparent",
+                    color: "#e2e8f0",
+                    border: "none",
+                    borderBottom: "1px solid #263449",
+                    cursor: "pointer",
+                    textAlign: "right",
+                    fontSize: 12,
+                  }}
+                >
+                  <strong>{coin.symbol}</strong>
+
+                  <span style={{ color: "#94a3b8" }}>
+                    {coin.name}
+                  </span>
+
+                  <span style={{ direction: "ltr" }}>
+                    ${formatPrice(coin.price)}
+                  </span>
+
+                  <span
+                    style={{
+                      color: coin.change24h >= 0 ? "#4ade80" : "#fb7185",
+                      direction: "ltr",
+                    }}
+                  >
+                    {coin.change24h >= 0 ? "+" : ""}
+                    {coin.change24h.toFixed(2)}%
+                  </span>
+
+                  <span style={{ color: "#94a3b8" }}>
+                    {coin.source}
+                  </span>
+                </button>
+              ))}
+
+              {!marketLoading && filteredMarketCoins.length === 0 && (
+                <div
+                  style={{
+                    padding: 18,
+                    textAlign: "center",
+                    color: "#94a3b8",
+                    fontSize: 12,
+                  }}
+                >
+                  ارزی با این مشخصات پیدا نشد.
+                </div>
+              )}
+
+              {filteredMarketCoins.length > 100 && (
+                <p
+                  style={{
+                    color: "#94a3b8",
+                    textAlign: "center",
+                    fontSize: 11,
+                    padding: 8,
+                  }}
+                >
+                  برای مشاهده نتایج بیشتر، جست‌وجو را دقیق‌تر کن.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              marginTop: 9,
+            }}
+          >
+            <span style={{ color: "#94a3b8", fontSize: 11 }}>
+              ارز فعلی: <strong style={{ color: "#7dd3fc" }}>{symbol}</strong>
+            </span>
+
+            <button
+              onClick={() => {
+                setShowMarketList(false);
+                setMarketSearch("");
+              }}
+              style={controlStyle}
+            >
+              بستن فهرست
+            </button>
+          </div>
+        </section>
 
         {/* MARKET CONTROLS */}
 
@@ -1347,10 +1473,7 @@ export default function ChartPage({
             onClick={() => setChartType("candles")}
             style={{
               ...controlStyle,
-              background:
-                chartType === "candles"
-                  ? "#2563eb"
-                  : "#172033",
+              background: chartType === "candles" ? "#2563eb" : "#172033",
             }}
           >
             Candlestick
@@ -1360,10 +1483,7 @@ export default function ChartPage({
             onClick={() => setChartType("heikin")}
             style={{
               ...controlStyle,
-              background:
-                chartType === "heikin"
-                  ? "#2563eb"
-                  : "#172033",
+              background: chartType === "heikin" ? "#2563eb" : "#172033",
             }}
           >
             Heikin Ashi
@@ -1396,8 +1516,7 @@ export default function ChartPage({
               onClick={() => setInterval(item)}
               style={{
                 ...controlStyle,
-                background:
-                  interval === item ? "#2563eb" : "#172033",
+                background: interval === item ? "#2563eb" : "#172033",
               }}
             >
               {item}
@@ -1433,8 +1552,7 @@ export default function ChartPage({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns:
-                "repeat(auto-fit,minmax(155px,1fr))",
+              gridTemplateColumns: "repeat(auto-fit,minmax(155px,1fr))",
               gap: 8,
             }}
           >
@@ -1458,18 +1576,11 @@ export default function ChartPage({
                     color: config.color,
                   }}
                 >
-                  {maEnabled[config.key] ? "● روشن" : "○ خاموش"}
-                  {" "}
+                  {maEnabled[config.key] ? "● روشن" : "○ خاموش"}{" "}
                   {config.label}
                 </button>
 
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ fontSize: 11, color: "#94a3b8" }}>
                     Period
                   </span>
@@ -1514,13 +1625,7 @@ export default function ChartPage({
             TECHNICAL INDICATORS
           </strong>
 
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 6,
-            }}
-          >
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {INDICATOR_NAMES.map((name) => (
               <button
                 key={name}
@@ -1563,18 +1668,9 @@ export default function ChartPage({
               max={100}
               value={rsiPeriod}
               onChange={(e) =>
-                setRsiPeriod(
-                  Math.max(
-                    2,
-                    Math.min(100, Number(e.target.value) || 14)
-                  )
-                )
+                setRsiPeriod(Math.max(2, Math.min(100, Number(e.target.value) || 14)))
               }
-              style={{
-                ...controlStyle,
-                width: 65,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
             />
           </label>
 
@@ -1586,18 +1682,9 @@ export default function ChartPage({
               max={500}
               value={emaPeriod}
               onChange={(e) =>
-                setEmaPeriod(
-                  Math.max(
-                    2,
-                    Math.min(500, Number(e.target.value) || 20)
-                  )
-                )
+                setEmaPeriod(Math.max(2, Math.min(500, Number(e.target.value) || 20)))
               }
-              style={{
-                ...controlStyle,
-                width: 65,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
             />
           </label>
 
@@ -1609,18 +1696,9 @@ export default function ChartPage({
               max={200}
               value={bollingerPeriod}
               onChange={(e) =>
-                setBollingerPeriod(
-                  Math.max(
-                    2,
-                    Math.min(200, Number(e.target.value) || 20)
-                  )
-                )
+                setBollingerPeriod(Math.max(2, Math.min(200, Number(e.target.value) || 20)))
               }
-              style={{
-                ...controlStyle,
-                width: 65,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
             />
           </label>
 
@@ -1633,18 +1711,9 @@ export default function ChartPage({
               step={0.5}
               value={bollingerMultiplier}
               onChange={(e) =>
-                setBollingerMultiplier(
-                  Math.max(
-                    0.5,
-                    Math.min(5, Number(e.target.value) || 2)
-                  )
-                )
+                setBollingerMultiplier(Math.max(0.5, Math.min(5, Number(e.target.value) || 2)))
               }
-              style={{
-                ...controlStyle,
-                width: 65,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
             />
           </label>
 
@@ -1656,18 +1725,9 @@ export default function ChartPage({
               max={100}
               value={macdFast}
               onChange={(e) =>
-                setMacdFast(
-                  Math.max(
-                    2,
-                    Math.min(100, Number(e.target.value) || 12)
-                  )
-                )
+                setMacdFast(Math.max(2, Math.min(100, Number(e.target.value) || 12)))
               }
-              style={{
-                ...controlStyle,
-                width: 60,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
             />
           </label>
 
@@ -1679,18 +1739,9 @@ export default function ChartPage({
               max={200}
               value={macdSlow}
               onChange={(e) =>
-                setMacdSlow(
-                  Math.max(
-                    2,
-                    Math.min(200, Number(e.target.value) || 26)
-                  )
-                )
+                setMacdSlow(Math.max(2, Math.min(200, Number(e.target.value) || 26)))
               }
-              style={{
-                ...controlStyle,
-                width: 60,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
             />
           </label>
 
@@ -1702,18 +1753,9 @@ export default function ChartPage({
               max={100}
               value={macdSignal}
               onChange={(e) =>
-                setMacdSignal(
-                  Math.max(
-                    2,
-                    Math.min(100, Number(e.target.value) || 9)
-                  )
-                )
+                setMacdSignal(Math.max(2, Math.min(100, Number(e.target.value) || 9)))
               }
-              style={{
-                ...controlStyle,
-                width: 60,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
             />
           </label>
 
@@ -1725,18 +1767,9 @@ export default function ChartPage({
               max={100}
               value={atrPeriod}
               onChange={(e) =>
-                setAtrPeriod(
-                  Math.max(
-                    2,
-                    Math.min(100, Number(e.target.value) || 14)
-                  )
-                )
+                setAtrPeriod(Math.max(2, Math.min(100, Number(e.target.value) || 14)))
               }
-              style={{
-                ...controlStyle,
-                width: 60,
-                marginLeft: 5,
-              }}
+              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
             />
           </label>
         </section>
@@ -1766,69 +1799,30 @@ export default function ChartPage({
             overflow: "hidden",
           }}
         >
-          <div
-            ref={chartContainer}
-            style={{
-              width: "100%",
-              height: 430,
-            }}
-          />
+          <div ref={chartContainer} style={{ width: "100%", height: 430 }} />
         </div>
 
-        {/* RSI PANEL */}
-
         {enabled.RSI && (
-          <IndicatorPanel
-            title={`RSI (${rsiPeriod})`}
-            lines={rsiLines}
-          />
+          <IndicatorPanel title={`RSI (${rsiPeriod})`} lines={rsiLines} />
         )}
-
-        {/* MACD PANEL */}
 
         {enabled.MACD && (
-          <IndicatorPanel
-            title="MACD"
-            lines={macdLines}
-          />
+          <IndicatorPanel title="MACD" lines={macdLines} />
         )}
-
-        {/* STOCHASTIC RSI PANEL */}
 
         {enabled["Stochastic RSI"] && (
-          <IndicatorPanel
-            title="Stochastic RSI"
-            lines={stochLines}
-          />
+          <IndicatorPanel title="Stochastic RSI" lines={stochLines} />
         )}
-
-        {/* ATR PANEL */}
 
         {enabled.ATR && (
-          <IndicatorPanel
-            title="Average True Range"
-            lines={atrLines}
-          />
+          <IndicatorPanel title="Average True Range" lines={atrLines} />
         )}
-
-        {/* OBV PANEL */}
 
         {enabled.OBV && (
-          <IndicatorPanel
-            title="On Balance Volume"
-            lines={obvLines}
-          />
+          <IndicatorPanel title="On Balance Volume" lines={obvLines} />
         )}
 
-        {/* FOOTER */}
-
-        <p
-          style={{
-            color: "#64748b",
-            marginTop: 10,
-            fontSize: 11,
-          }}
-        >
+        <p style={{ color: "#64748b", marginTop: 10, fontSize: 11 }}>
           CryptoScope Market Data API
           {" | "}
           بروزرسانی خودکار هر ۱۰ ثانیه
