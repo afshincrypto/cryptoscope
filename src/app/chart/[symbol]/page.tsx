@@ -1,6 +1,4 @@
-**فایل:** `src/app/chart/[symbol]/page.tsx`
 
-```tsx
 "use client";
 
 import {
@@ -110,6 +108,53 @@ const panelStyle: CSSProperties = {
 const timeValue = (time: number) => Math.floor(time) as any;
 
 // ========================================
+// DATA VALIDATION
+// ========================================
+
+function normalizeCandles(data: unknown): Candle[] {
+  if (!Array.isArray(data)) return [];
+
+  return data
+    .map((item: any): Candle | null => {
+      if (!item || typeof item !== "object") return null;
+
+      const time = Number(item.time);
+      const open = Number(item.open);
+      const high = Number(item.high);
+      const low = Number(item.low);
+      const close = Number(item.close);
+      const volume = Number(item.volume ?? 0);
+
+      if (
+        !Number.isFinite(time) ||
+        !Number.isFinite(open) ||
+        !Number.isFinite(high) ||
+        !Number.isFinite(low) ||
+        !Number.isFinite(close) ||
+        !Number.isFinite(volume) ||
+        time <= 0 ||
+        high < low
+      ) {
+        return null;
+      }
+
+      return {
+        time,
+        open,
+        high,
+        low,
+        close,
+        volume,
+      };
+    })
+    .filter((candle): candle is Candle => candle !== null)
+    .sort((a, b) => a.time - b.time)
+    .filter((candle, index, array) => {
+      return index === 0 || candle.time !== array[index - 1].time;
+    });
+}
+
+// ========================================
 // INDICATOR CALCULATIONS
 // ========================================
 
@@ -184,7 +229,7 @@ function calculateRSI(
   candles: Candle[],
   period: number
 ): Point[] {
-  if (candles.length <= period) return [];
+  if (period < 1 || candles.length <= period) return [];
 
   let gains = 0;
   let losses = 0;
@@ -242,7 +287,7 @@ function calculateBollinger(
   const middle: Point[] = [];
   const lower: Point[] = [];
 
-  if (candles.length < period) {
+  if (period < 1 || candles.length < period) {
     return { upper, middle, lower };
   }
 
@@ -296,7 +341,10 @@ function calculateVWAP(candles: Candle[]): Point[] {
 
     return {
       time: timeValue(candle.time),
-      value: totalVolume > 0 ? totalPV / totalVolume : typical,
+      value:
+        totalVolume > 0
+          ? totalPV / totalVolume
+          : typical,
     };
   });
 }
@@ -310,7 +358,10 @@ function calculateIchimoku(candles: Candle[]) {
   const midpoint = (index: number, period: number) => {
     if (index < period - 1) return null;
 
-    const section = candles.slice(index - period + 1, index + 1);
+    const section = candles.slice(
+      index - period + 1,
+      index + 1
+    );
 
     const highest = Math.max(...section.map((c) => c.high));
     const lowest = Math.min(...section.map((c) => c.low));
@@ -360,22 +411,26 @@ function calculateMACD(
   const fastEMA = calculateEMA(candles, fast);
   const slowEMA = calculateEMA(candles, slow);
 
-  const slowMap = new Map(
-    slowEMA.map((point) => [point.time, point.value])
+  const slowMap = new Map<number, number>(
+    slowEMA.map(
+      (point): [number, number] => [
+        point.time,
+        point.value,
+      ]
+    )
   );
 
   const macd: Point[] = fastEMA
     .filter((point) => slowMap.has(point.time))
     .map((point) => ({
       time: point.time,
-      value: point.value - slowMap.get(point.time)!,
+      value: point.value - (slowMap.get(point.time) ?? 0),
     }));
 
   const signal: Point[] = [];
 
   if (macd.length >= signalPeriod) {
     const multiplier = 2 / (signalPeriod + 1);
-
     let previous = 0;
 
     for (let i = 0; i < macd.length; i++) {
@@ -411,11 +466,13 @@ function calculateStochasticRSI(
   stochPeriod = 14
 ) {
   const rsi = calculateRSI(candles, rsiPeriod);
-
   const raw: Point[] = [];
 
   for (let i = stochPeriod - 1; i < rsi.length; i++) {
-    const section = rsi.slice(i - stochPeriod + 1, i + 1);
+    const section = rsi.slice(
+      i - stochPeriod + 1,
+      i + 1
+    );
 
     const values = section.map((point) => point.value);
     const lowest = Math.min(...values);
@@ -424,7 +481,8 @@ function calculateStochasticRSI(
     const value =
       highest === lowest
         ? 50
-        : ((rsi[i].value - lowest) / (highest - lowest)) * 100;
+        : ((rsi[i].value - lowest) / (highest - lowest)) *
+          100;
 
     raw.push({
       time: rsi[i].time,
@@ -439,7 +497,9 @@ function calculateStochasticRSI(
     d.push({
       time: raw[i].time,
       value:
-        (raw[i].value + raw[i - 1].value + raw[i - 2].value) /
+        (raw[i].value +
+          raw[i - 1].value +
+          raw[i - 2].value) /
         3,
     });
   }
@@ -451,7 +511,7 @@ function calculateATR(
   candles: Candle[],
   period = 14
 ): Point[] {
-  if (candles.length <= period) return [];
+  if (period < 1 || candles.length <= period) return [];
 
   const trueRanges: number[] = [];
 
@@ -529,9 +589,10 @@ function IndicatorPanel({
   const seriesRef = useRef<any[]>([]);
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    const chart = createChart(containerRef.current, {
+    const chart = createChart(container, {
       autoSize: true,
       height: 150,
       layout: {
@@ -575,7 +636,6 @@ function IndicatorPanel({
       chartRef.current = null;
       seriesRef.current = [];
     };
-    // Series are created when this panel mounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -608,7 +668,9 @@ function IndicatorPanel({
           fontSize: 11,
         }}
       >
-        <strong style={{ color: "#c084fc" }}>{title}</strong>
+        <strong style={{ color: "#c084fc" }}>
+          {title}
+        </strong>
 
         {lines.map((line) => (
           <span key={line.name} style={{ color: line.color }}>
@@ -707,15 +769,28 @@ export default function ChartPage({
 
     return candles.map((candle, index) => {
       const haClose =
-        (candle.open + candle.high + candle.low + candle.close) / 4;
+        (candle.open +
+          candle.high +
+          candle.low +
+          candle.close) /
+        4;
 
       const haOpen =
         index === 0
           ? (candle.open + candle.close) / 2
           : (previousOpen + previousClose) / 2;
 
-      const haHigh = Math.max(candle.high, haOpen, haClose);
-      const haLow = Math.min(candle.low, haOpen, haClose);
+      const haHigh = Math.max(
+        candle.high,
+        haOpen,
+        haClose
+      );
+
+      const haLow = Math.min(
+        candle.low,
+        haOpen,
+        haClose
+      );
 
       previousOpen = haOpen;
       previousClose = haClose;
@@ -752,22 +827,32 @@ export default function ChartPage({
         { cache: "no-store" }
       );
 
-      const result = await response.json();
+      let result: any;
 
-      if (!response.ok || result.success !== true) {
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("پاسخ API معتبر نیست.");
+      }
+
+      if (!response.ok || result?.success !== true) {
         throw new Error(
-          result.error || `API Error: ${response.status}`
+          result?.error || `API Error: ${response.status}`
         );
       }
 
-      if (!Array.isArray(result.candles) || !result.candles.length) {
-        throw new Error("هیچ کندلی دریافت نشد.");
+      const normalized = normalizeCandles(result.candles);
+
+      if (!normalized.length) {
+        throw new Error("هیچ کندل معتبری دریافت نشد.");
       }
 
-      setCandles(result.candles);
+      setCandles(normalized);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "خطای نامشخص"
+        err instanceof Error
+          ? err.message
+          : "خطای نامشخص در دریافت اطلاعات"
       );
     } finally {
       setLoading(false);
@@ -796,6 +881,7 @@ export default function ChartPage({
     );
 
     const ichimoku = calculateIchimoku(data);
+
     const macd = calculateMACD(
       data,
       macdFast,
@@ -833,9 +919,10 @@ export default function ChartPage({
   // ========================================
 
   useEffect(() => {
-    if (!chartContainer.current) return;
+    const container = chartContainer.current;
+    if (!container) return;
 
-    const chart = createChart(chartContainer.current, {
+    const chart = createChart(container, {
       autoSize: true,
       layout: {
         background: {
@@ -1067,7 +1154,7 @@ export default function ChartPage({
   ]);
 
   // ========================================
-  // PANEL DATA
+  // INDICATOR PANEL DATA
   // ========================================
 
   const rsiLines = useMemo<IndicatorLine[]>(() => {
@@ -1168,6 +1255,7 @@ export default function ChartPage({
 
   const changeMAPeriod = (key: MAKey, value: string) => {
     const number = Number(value);
+
     if (!Number.isFinite(number)) return;
 
     setMaPeriods((previous) => ({
@@ -1198,8 +1286,6 @@ export default function ChartPage({
           margin: "0 auto",
         }}
       >
-        {/* HEADER */}
-
         <header
           style={{
             display: "flex",
@@ -1262,7 +1348,9 @@ export default function ChartPage({
             style={{
               ...controlStyle,
               background:
-                chartType === "candles" ? "#2563eb" : "#172033",
+                chartType === "candles"
+                  ? "#2563eb"
+                  : "#172033",
             }}
           >
             Candlestick
@@ -1273,7 +1361,9 @@ export default function ChartPage({
             style={{
               ...controlStyle,
               background:
-                chartType === "heikin" ? "#2563eb" : "#172033",
+                chartType === "heikin"
+                  ? "#2563eb"
+                  : "#172033",
             }}
           >
             Heikin Ashi
@@ -1343,7 +1433,8 @@ export default function ChartPage({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit,minmax(155px,1fr))",
+              gridTemplateColumns:
+                "repeat(auto-fit,minmax(155px,1fr))",
               gap: 8,
             }}
           >
@@ -1473,10 +1564,17 @@ export default function ChartPage({
               value={rsiPeriod}
               onChange={(e) =>
                 setRsiPeriod(
-                  Math.max(2, Math.min(100, Number(e.target.value) || 14))
+                  Math.max(
+                    2,
+                    Math.min(100, Number(e.target.value) || 14)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 65,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1489,10 +1587,17 @@ export default function ChartPage({
               value={emaPeriod}
               onChange={(e) =>
                 setEmaPeriod(
-                  Math.max(2, Math.min(500, Number(e.target.value) || 20))
+                  Math.max(
+                    2,
+                    Math.min(500, Number(e.target.value) || 20)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 65,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1505,10 +1610,17 @@ export default function ChartPage({
               value={bollingerPeriod}
               onChange={(e) =>
                 setBollingerPeriod(
-                  Math.max(2, Math.min(200, Number(e.target.value) || 20))
+                  Math.max(
+                    2,
+                    Math.min(200, Number(e.target.value) || 20)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 65,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1522,10 +1634,17 @@ export default function ChartPage({
               value={bollingerMultiplier}
               onChange={(e) =>
                 setBollingerMultiplier(
-                  Math.max(0.5, Math.min(5, Number(e.target.value) || 2))
+                  Math.max(
+                    0.5,
+                    Math.min(5, Number(e.target.value) || 2)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 65, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 65,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1538,10 +1657,17 @@ export default function ChartPage({
               value={macdFast}
               onChange={(e) =>
                 setMacdFast(
-                  Math.max(2, Math.min(100, Number(e.target.value) || 12))
+                  Math.max(
+                    2,
+                    Math.min(100, Number(e.target.value) || 12)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 60,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1554,10 +1680,17 @@ export default function ChartPage({
               value={macdSlow}
               onChange={(e) =>
                 setMacdSlow(
-                  Math.max(2, Math.min(200, Number(e.target.value) || 26))
+                  Math.max(
+                    2,
+                    Math.min(200, Number(e.target.value) || 26)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 60,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1570,10 +1703,17 @@ export default function ChartPage({
               value={macdSignal}
               onChange={(e) =>
                 setMacdSignal(
-                  Math.max(2, Math.min(100, Number(e.target.value) || 9))
+                  Math.max(
+                    2,
+                    Math.min(100, Number(e.target.value) || 9)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 60,
+                marginLeft: 5,
+              }}
             />
           </label>
 
@@ -1586,10 +1726,17 @@ export default function ChartPage({
               value={atrPeriod}
               onChange={(e) =>
                 setAtrPeriod(
-                  Math.max(2, Math.min(100, Number(e.target.value) || 14))
+                  Math.max(
+                    2,
+                    Math.min(100, Number(e.target.value) || 14)
+                  )
                 )
               }
-              style={{ ...controlStyle, width: 60, marginLeft: 5 }}
+              style={{
+                ...controlStyle,
+                width: 60,
+                marginLeft: 5,
+              }}
             />
           </label>
         </section>
@@ -1690,5 +1837,3 @@ export default function ChartPage({
     </main>
   );
 }
-```
-
