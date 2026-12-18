@@ -291,6 +291,52 @@ function normalize(
       c.close > 0
     )
     .sort((a, b) => a.time - b.time);
+  type CandleCacheEntry = {
+  candles: Candle[];
+  expiresAt: number;
+  savedAt: number;
+};
+
+const candleCache = new Map<string, CandleCacheEntry>();
+const candleRequests = new Map<string, Promise<Candle[]>>();
+
+async function getCachedCandles(
+  key: string,
+  loader: () => Promise<Candle[]>
+): Promise<Candle[]> {
+  const now = Date.now();
+  const cached = candleCache.get(key);
+
+  if (cached && cached.expiresAt > now) {
+    return cached.candles;
+  }
+
+  const pending = candleRequests.get(key);
+  if (pending) return pending;
+
+  const request = loader();
+  candleRequests.set(key, request);
+
+  try {
+    const candles = await request;
+
+    candleCache.set(key, {
+      candles,
+      expiresAt: Date.now() + 30_000,
+      savedAt: Date.now(),
+    });
+
+    return candles;
+  } catch (error) {
+    if (cached && Date.now() - cached.savedAt < 10 * 60_000) {
+      return cached.candles;
+    }
+
+    throw error;
+  } finally {
+    candleRequests.delete(key);
+  }
+}
 }
 
 async function getBinance(
@@ -504,6 +550,42 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+              const cacheKey = [
+      exchange,
+      symbol,
+      marketType,
+      interval,
+      limit,
+    ].join(":");
+
+    const candles = await getCachedCandles(
+      cacheKey,
+      async () => {
+        switch (exchange) {
+          case "binance":
+            return getBinance(symbol, interval, limit, marketType);
+
+          case "okx":
+            return getOKX(symbol, interval, limit);
+
+          case "bybit":
+            return getBybit(symbol, interval, limit, marketType);
+
+          case "kucoin":
+            return getKucoin(symbol, interval, limit, marketType);
+
+          case "gate":
+          case "gateio":
+            return getGate(symbol, interval, limit, marketType);
+
+          case "bitget":
+            return getBitget(symbol, interval, limit, marketType);
+
+          default:
+            throw new Error("Unsupported exchange");
+        }
+      }
+    );
           error: "Unsupported exchange",
           allowed: EXCHANGES,
         },
@@ -600,7 +682,9 @@ export async function GET(request: NextRequest) {
       },
       {
         headers: {
-          "Cache-Control": "no-store, max-age=0",
+                  headers: {
+          "Cache-Control": "public, s-maxage=15, stale-while-revalidate=30",
+        },
         },
       }
     );
