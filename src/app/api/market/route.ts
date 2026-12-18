@@ -16,19 +16,27 @@ async function getBinance(): Promise<MarketCoin[]> {
 
   const raw = await response.json();
 
+  if (!Array.isArray(raw)) {
+    throw new Error("Binance returned invalid data");
+  }
+
   return raw
-    .filter((x: any) => x.symbol?.endsWith("USDT") && Number(x.lastPrice) > 0)
+    .filter(
+      (x: any) =>
+        x.symbol?.endsWith("USDT") &&
+        Number.isFinite(Number(x.lastPrice)) &&
+        Number(x.lastPrice) > 0
+    )
     .map((x: any) => ({
       symbol: x.symbol.replace(/USDT$/, ""),
       name: x.symbol,
       price: Number(x.lastPrice),
-      change24h: Number(x.priceChangePercent),
-      quoteVolume: Number(x.quoteVolume),
-      high24h: Number(x.highPrice),
-      low24h: Number(x.lowPrice),
+      change24h: Number(x.priceChangePercent ?? 0),
+      quoteVolume: Number(x.quoteVolume ?? 0),
+      high24h: Number(x.highPrice ?? x.lastPrice),
+      low24h: Number(x.lowPrice ?? x.lastPrice),
       source: "Binance Spot"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+    }));
 }
 
 async function getCoinGecko(): Promise<MarketCoin[]> {
@@ -43,6 +51,10 @@ async function getCoinGecko(): Promise<MarketCoin[]> {
 
   const raw = await response.json();
 
+  if (!Array.isArray(raw)) {
+    throw new Error("CoinGecko returned invalid data");
+  }
+
   return raw
     .filter((x: any) => Number(x.current_price) > 0)
     .map((x: any) => ({
@@ -54,8 +66,7 @@ async function getCoinGecko(): Promise<MarketCoin[]> {
       high24h: Number(x.high_24h ?? x.current_price),
       low24h: Number(x.low_24h ?? x.current_price),
       source: "CoinGecko"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+    }));
 }
 
 async function getCoinCap(): Promise<MarketCoin[]> {
@@ -70,7 +81,11 @@ async function getCoinCap(): Promise<MarketCoin[]> {
 
   const result = await response.json();
 
-  return (result.data ?? [])
+  if (!Array.isArray(result.data)) {
+    throw new Error("CoinCap returned invalid data");
+  }
+
+  return result.data
     .filter((x: any) => Number(x.priceUsd) > 0)
     .map((x: any) => ({
       symbol: String(x.symbol).toUpperCase(),
@@ -81,8 +96,7 @@ async function getCoinCap(): Promise<MarketCoin[]> {
       high24h: Number(x.priceUsd),
       low24h: Number(x.priceUsd),
       source: "CoinCap"
-    }))
-    .sort((a: MarketCoin, b: MarketCoin) => b.quoteVolume - a.quoteVolume);
+    }));
 }
 
 export async function GET() {
@@ -92,32 +106,58 @@ export async function GET() {
     { name: "CoinCap", run: getCoinCap }
   ];
 
+  const results = await Promise.allSettled(
+    sources.map((source) => source.run())
+  );
+
   const errors: string[] = [];
+  const merged: MarketCoin[] = [];
+  const seen = new Set<string>();
 
-  for (const source of sources) {
-    try {
-      const data = await source.run();
+  results.forEach((result, index) => {
+    const sourceName = sources[index].name;
 
-      if (data.length > 0) {
-        return NextResponse.json({
-          data,
-          source: source.name,
-          updatedAt: new Date().toISOString()
-        });
-      }
-
-      errors.push(`${source.name}: empty data`);
-    } catch (error) {
-      errors.push(`${source.name}: ${String(error)}`);
+    if (result.status === "rejected") {
+      errors.push(`${sourceName}: ${String(result.reason)}`);
+      return;
     }
+
+    for (const coin of result.value) {
+      const key = `${coin.symbol.toUpperCase()}:${coin.name.toLowerCase()}`;
+
+      if (seen.has(key)) continue;
+
+      seen.add(key);
+      merged.push(coin);
+    }
+  });
+
+  merged.sort(
+    (a, b) => Number(b.quoteVolume) - Number(a.quoteVolume)
+  );
+
+  if (merged.length === 0) {
+    return NextResponse.json(
+      {
+        error: "All market data sources are unavailable",
+        details: errors,
+        data: []
+      },
+      { status: 502 }
+    );
   }
 
-  return NextResponse.json(
-    {
-      error: "All market data sources are unavailable",
-      details: errors,
-      data: []
-    },
-    { status: 502 }
-  );
+  return NextResponse.json({
+    data: merged,
+    source: "Multiple Sources",
+    sources: results
+      .map((result, index) =>
+        result.status === "fulfilled" && result.value.length > 0
+          ? sources[index].name
+          : null
+      )
+      .filter(Boolean),
+    errors,
+    updatedAt: new Date().toISOString()
+  });
 }
