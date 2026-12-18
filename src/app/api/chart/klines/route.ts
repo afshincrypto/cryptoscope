@@ -45,4 +45,5 @@ async function getCachedCandles(
   const now = Date.now();
   const cached = candleCache.get(key);
 
-  if (cached && cached.expiresAt > now) return cached.result;
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
