@@ -20,15 +20,6 @@ type ExchangePair = {
 
 const TIMEOUT = 20000;
 
-const BINANCE_SPOT_HOSTS = [
-  "https://api.binance.com",
-  "https://api1.binance.com",
-  "https://api2.binance.com",
-  "https://api3.binance.com",
-  "https://api4.binance.com",
-  "https://api-gcp.binance.com",
-];
-
 const BINANCE_USDM_HOSTS = [
   "https://fapi.binance.com",
   "https://fapi1.binance.com",
@@ -47,3 +38,11 @@ const sleep = (ms: number) =>
 function num(value: any): number {
   const result = Number(value);
   return Number.isFinite(result) ? result : 0;
+}
+
+function pairName(value: string): string {
+  const quotes = [
+    "USDT", "USDC", "BUSD", "FDUSD", "TUSD",
+    "USDE", "USD1", "DAI", "BTC", "ETH", "BNB",
+    "EUR", "TRY", "BRL", "GBP", "AUD", "USD",
+  ];
